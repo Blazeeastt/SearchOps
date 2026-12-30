@@ -4,11 +4,14 @@ import json
 import re
 
 import pytest
+
+from searchops.agents.local_model import OneCallModel, plain_messages
 from searchops.causes import BY_NAME, CAUSES, TEAMS
 from searchops.control.fixes import FIXES, FixError, validate
 from searchops.control.runbook import RUNBOOK
 from searchops.data.generate import products
 from searchops.evaluation.relevance import CLASSES, judged_queries, ndcg
+from searchops.evaluation.score import interval, report
 from searchops.mcp_servers import policy
 from searchops.settings import REPO, settings
 
@@ -204,3 +207,71 @@ def test_a_sale_is_not_marked_and_a_wrong_unit_is():
     assert "! median price" not in feed(38.0)
     assert "! median price" in feed(5000.0)
     assert "! median price" in feed(0.5)
+
+
+# --- The adapter for small local models ---------------------------------------------------------
+
+
+def _spec(name, **properties):
+    return {
+        "name": name,
+        "description": f"{name} does something.",
+        "inputSchema": {"json": {"type": "object", "properties": properties}},
+    }
+
+
+def _offered(messages, **budget):
+    model = OneCallModel(
+        report="Finding", client_args={"api_key": "x"}, model_id="m", params={"temperature": 0}, **budget
+    )
+    request = model.format_request(messages, [_spec("queue"), _spec("index"), _spec("Finding")], "You investigate.")
+    schema = request["response_format"]["json_schema"]["schema"]
+    return [option["properties"]["tool"]["const"] for option in schema["anyOf"]]
+
+
+def _call(name, number):
+    return [
+        {"role": "assistant", "content": [{"toolUse": {"name": name, "toolUseId": str(number), "input": {}}}]},
+        {"role": "user", "content": [{"toolResult": {"toolUseId": str(number), "content": [{"text": "12 waiting"}]}}]},
+    ]
+
+
+def test_a_tool_is_offered_once_and_the_report_only_after_enough_looks():
+    start = [{"role": "user", "content": [{"text": "Incident: search is stale"}]}]
+    assert _offered(start, at_least=1, at_most=2) == ["queue", "index"]
+    assert _offered(start + _call("queue", 1), at_least=1, at_most=2) == ["index", "Finding"]
+    assert _offered(start + _call("queue", 1) + _call("index", 2), at_least=1, at_most=2) == ["Finding"]
+
+
+def test_tool_calls_and_results_become_plain_text():
+    messages = plain_messages([{"role": "user", "content": [{"text": "Incident"}]}, *_call("queue", 1)])
+    assert [m["role"] for m in messages] == ["user", "assistant", "user"]
+    assert json.loads(messages[1]["content"]) == {"tool": "queue", "input": {}}
+    assert messages[2]["content"] == "Result of queue:\n12 waiting"
+
+
+# --- Scoring ------------------------------------------------------------------------------------
+
+
+def test_wilson_interval_matches_known_values():
+    low, high = interval(196, 200)
+    assert (round(low, 3), round(high, 3)) == (0.950, 0.992)
+
+
+def test_report_keeps_healthy_controls_out_of_the_accuracy():
+    def row(cause, said, mechanism="A"):
+        return {
+            "who": "rules",
+            "cause": cause,
+            "mechanism": mechanism,
+            "seconds": 1.0,
+            "correct": cause == said,
+            "diagnosis": {"root_cause": said},
+        }
+
+    text = report(
+        [row("relay_stopped", "relay_stopped"), row("garbled_text", "no_fault", "B"), row("no_fault", "no_fault", "-")]
+    )
+    assert "| Correct root cause | 1 of 2 (50.0%) |" in text
+    assert "| Healthy platform left alone | 1 of 1 (100.0%) |" in text
+    assert "- 1 x `garbled_text` (B) called `no_fault`" in text

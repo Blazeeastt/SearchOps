@@ -146,7 +146,7 @@ public final class IndexWorker implements Runnable {
             Item item = items.get(i);
             JsonNode result = results.path(i).path("index");
             JsonNode error = result.path("error");
-            switch (BulkOutcome.of(result.path("status").asInt())) {
+            switch (BulkOutcome.of(result.path("status").asInt(), error.path("type").asText())) {
                 case INDEXED -> {
                     if (item.event().op() == CatalogEvent.Op.DELETE) deletes++;
                     else upserts++;

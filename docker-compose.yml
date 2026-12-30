@@ -134,7 +134,8 @@ services:
     profiles: [model]
     image: docker/model-runner:latest
     entrypoint: ["/app/llama-server"]
-    command: ["-m", "/models/${MODEL_FILE:-model.gguf}", "--host", "0.0.0.0", "--port", "8080", "-c", "49152", "-np", "6", "--jinja"]
+    command: ["-m", "/models/${MODEL_FILE:-model.gguf}", "--host", "0.0.0.0", "--port", "8080", "-c", "16384", "-np", "5", "-kvu",
+              "-fa", "on", "--cache-ram", "256", "--jinja"]
     environment: { LLAMA_ARG_PORT: "8080" }
     volumes: ["${MODEL_DIR:-./models}:/models:ro"]
 

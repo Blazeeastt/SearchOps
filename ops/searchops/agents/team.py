@@ -23,13 +23,13 @@ from searchops.control import workflow
 from searchops.mcp_servers import policy
 
 MCP_URL = os.environ.get("MCP_URL", "http://localhost:8090")
-TOOL_BUDGET = 6
+TOOL_BUDGET = 4
 
 NONE = "none_of_mine"
 QUESTION = {
     "type": "object",
     "required": ["question"],
-    "properties": {"question": {"type": "string", "maxLength": 200, "description": "one short question"}},
+    "properties": {"question": {"type": "string", "maxLength": 100, "description": "one short question"}},
 }
 
 
@@ -38,26 +38,18 @@ def _finding_model(team: str) -> type[BaseModel]:
     return create_model(
         "Finding",
         __doc__="Your report to the supervisor.",
-        evidence=(
-            str,
-            Field(
-                max_length=240,
-                description="the most telling lines marked with ! that you saw, copied, or 'nothing unusual'",
-            ),
-        ),
+        evidence=(str, Field(max_length=160, description="the marked line that decides it, or 'nothing unusual'")),
         root_cause=(Literal[(*names, NONE)], Field(description="one cause from your list, or none_of_mine")),
-        where=(str, Field(max_length=60, description="the supplier, setting or step concerned, or an empty string")),
+        where=(str, Field(max_length=40, description="the supplier, setting or step concerned, or an empty string")),
     )
 
 
 class Diagnosis(BaseModel):
     """The final diagnosis of the incident."""
 
-    evidence: str = Field(
-        max_length=240, description="the unusual values that decide it, copied from the dashboard or a specialist"
-    )
+    evidence: str = Field(max_length=100, description="the unusual value that decides it")
     root_cause: Literal[tuple(BY_NAME)] = Field(description="exactly one root cause")  # type: ignore[valid-type]
-    where: str = Field(max_length=60, description="the supplier, setting or step concerned, or an empty string")
+    where: str = Field(max_length=40, description="the supplier, setting or step concerned, or an empty string")
 
 
 class ToolBudget(HookProvider):
@@ -119,10 +111,10 @@ class Team:
     def __exit__(self, *error: object) -> None:
         self._stack.__exit__(*error)
 
-    def _agent(self, name: str, prompt: str, tools: list, *hooks: HookProvider) -> Agent:
+    def _agent(self, name: str, prompt: str, tools: list, *hooks: HookProvider, **budget: Any) -> Agent:
         return Agent(
             name=name,
-            model=create_language_model(),
+            model=create_language_model(**budget),
             system_prompt=prompt,
             tools=tools,
             hooks=list(hooks),
@@ -146,7 +138,14 @@ class Team:
 
         def ask(team: str, question: str) -> str:
             agent = self._agent(
-                team, prompts.specialist(team), self._tools[team], ToolBudget(TOOL_BUDGET, ("Finding",))
+                team,
+                prompts.specialist(team),
+                self._tools[team],
+                ToolBudget(TOOL_BUDGET, ("Finding",)),
+                report="Finding",
+                at_least=2,
+                at_most=TOOL_BUDGET,
+                closing=prompts.CLOSING[team],
             )
             finding = agent(
                 f"Incident: {symptom}\nQuestion from the supervisor: {question}",
@@ -165,7 +164,16 @@ class Team:
             for team in TEAMS
         ]
         overview = self._call("supervisor", "health_overview")
-        supervisor = self._agent("supervisor", prompts.supervisor(), asks, ToolBudget(len(TEAMS) + 1, ("Diagnosis",)))
+        supervisor = self._agent(
+            "supervisor",
+            prompts.supervisor(),
+            asks,
+            ToolBudget(len(TEAMS), ("Diagnosis",)),
+            report="Diagnosis",
+            at_least=1,
+            at_most=len(TEAMS),
+            closing=prompts.CLOSING["supervisor"],
+        )
         diagnosis = supervisor(
             f"Incident: {symptom}\nDashboard: {overview}", structured_output_model=Diagnosis
         ).structured_output
@@ -182,7 +190,15 @@ class Team:
         """The comparison: one agent with every read-only tool and all three guides, and no specialists."""
         started = time.time()
         usage = {"input_tokens": 0, "output_tokens": 0, "model_calls": 0}
-        agent = self._agent("solo", prompts.solo(), self._tools["solo"], ToolBudget(3 * TOOL_BUDGET, ("Diagnosis",)))
+        agent = self._agent(
+            "solo",
+            prompts.solo(),
+            self._tools["solo"],
+            ToolBudget(3 * TOOL_BUDGET, ("Diagnosis",)),
+            report="Diagnosis",
+            at_least=3,
+            at_most=3 * TOOL_BUDGET,
+        )
         diagnosis = agent(f"Incident: {symptom}", structured_output_model=Diagnosis).structured_output
         _add_usage(usage, agent)
         return {

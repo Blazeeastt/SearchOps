@@ -307,6 +307,7 @@ class Environment:
         self.search.point_alias(self.config.read_alias, name)
 
     def change_analysis(self, analysis: dict) -> None:
+        self.settle()
         self.search.call("POST", f"/{self.index}/_close")
         self.search.call("PUT", f"/{self.index}/_settings", {"analysis": analysis})
         self.search.call("POST", f"/{self.index}/_open")

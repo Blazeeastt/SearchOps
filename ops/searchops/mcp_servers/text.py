@@ -60,7 +60,7 @@ def pipeline(p: dict) -> str:
         f"   wrote {i['written_upserts']} changes and {i['written_deletes']} deletes",
         f"   {_flag(i['retries'] > 0)}{i['retries']} retries because the index refused a write (normal 0)",
         f"   {_flag(refused > FEW)}{refused} events sent to dead letters (normal up to {FEW})",
-        f"   {_flag(skipped > FEW)}{skipped} events skipped because search already holds a newer version (normal up to {FEW})",
+        f"   {_flag(skipped > FEW)}{skipped} events skipped because search holds a higher version number (normal up to {FEW})",
     ]
     if "last_error" in i:
         lines.append(f"   last indexer error: {i['last_error']}")
@@ -81,8 +81,8 @@ def index(s: dict) -> str:
 
 
 STATES = {
-    "search_has_older_version": "have an older version in search",
-    "search_has_newer_version": "have a newer version in search than in the catalogue",
+    "search_has_older_version": "still show their old data in search, the change has not arrived",
+    "search_has_newer_version": "have a higher version number in search than in the catalogue",
     "missing_from_search": "are missing from search",
     "removed_from_catalogue_but_still_in_search": "were deleted from the catalogue and are still in search",
 }

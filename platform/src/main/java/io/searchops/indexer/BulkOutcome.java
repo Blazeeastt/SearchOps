@@ -13,9 +13,11 @@ public enum BulkOutcome {
     /** The document can never be indexed as it is. */
     REJECTED;
 
-    public static BulkOutcome of(int status) {
+    public static BulkOutcome of(int status, String errorType) {
         if (status >= 200 && status < 300) return INDEXED;
         if (status == 409) return STALE;
+        // The index closes for a moment while its analyzers change. That comes back as a plain 400.
+        if (errorType.equals("index_closed_exception")) return RETRY;
         // A write block (403) and a missing index (404) are the cluster's problem, not the document's.
         if (status == 403 || status == 404 || status == 429 || status >= 500) return RETRY;
         return REJECTED;

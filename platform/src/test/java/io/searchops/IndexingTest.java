@@ -53,6 +53,11 @@ class IndexingTest {
     @ParameterizedTest
     @CsvSource({"200,INDEXED", "201,INDEXED", "409,STALE", "400,REJECTED", "403,RETRY", "404,RETRY", "429,RETRY", "503,RETRY"})
     void sortsBulkResults(int status, BulkOutcome expected) {
-        assertEquals(expected, BulkOutcome.of(status));
+        assertEquals(expected, BulkOutcome.of(status, ""));
+    }
+
+    @Test
+    void aClosedIndexIsRetriedAndNotADeadLetter() {
+        assertEquals(BulkOutcome.RETRY, BulkOutcome.of(400, "index_closed_exception"));
     }
 }
