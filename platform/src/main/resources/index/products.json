@@ -1,0 +1,84 @@
+{
+  "settings": {
+    "index": {
+      "number_of_shards": 2,
+      "number_of_replicas": 0,
+      "refresh_interval": "1s",
+      "knn": true
+    },
+    "analysis": {
+      "filter": {
+        "product_stemmer": { "type": "stemmer", "language": "light_english" },
+        "product_synonyms": {
+          "type": "synonym_graph",
+          "synonyms": [
+            "sofa, couch",
+            "wardrobe, closet",
+            "bookshelf, bookcase",
+            "nightstand, bedside table",
+            "frying pan, skillet",
+            "blender, mixer",
+            "cutlery set, silverware",
+            "water bottle, flask",
+            "sneakers, trainers",
+            "trousers, pants",
+            "sweater, jumper",
+            "jacket, coat",
+            "backpack, rucksack",
+            "suitcase, luggage",
+            "wallet, billfold",
+            "headphones, headset",
+            "earbuds, earphones",
+            "television, tv",
+            "smartphone, mobile phone",
+            "monitor, display",
+            "dumbbell, hand weight",
+            "bicycle, bike",
+            "teddy bear, plush toy",
+            "moisturiser, face cream",
+            "perfume, fragrance",
+            "garden hose, hosepipe",
+            "notebook, notepad",
+            "desk lamp, reading light"
+          ]
+        }
+      },
+      "analyzer": {
+        "product_index": { "type": "custom", "tokenizer": "standard", "filter": ["lowercase", "product_stemmer"] },
+        "product_search": { "type": "custom", "tokenizer": "standard", "filter": ["lowercase", "product_synonyms", "product_stemmer"] }
+      }
+    }
+  },
+  "mappings": {
+    "dynamic": false,
+    "properties": {
+      "sku": { "type": "keyword" },
+      "deleted": { "type": "boolean" },
+      "title": { "type": "text", "analyzer": "product_index", "search_analyzer": "product_search" },
+      "description": { "type": "text", "analyzer": "product_index", "search_analyzer": "product_search" },
+      "brand": { "type": "text", "analyzer": "product_index", "fields": { "raw": { "type": "keyword" } } },
+      "category": { "type": "text", "analyzer": "product_index", "fields": { "raw": { "type": "keyword" } } },
+      "product_type": { "type": "keyword" },
+      "color": { "type": "keyword" },
+      "material": { "type": "keyword" },
+      "supplier": { "type": "keyword" },
+      "price": { "type": "float" },
+      "rating": { "type": "half_float" },
+      "rating_count": { "type": "integer" },
+      "in_stock": { "type": "boolean" },
+      "indexed_at": { "type": "date" },
+      "embedding_version": { "type": "keyword" },
+      "embedding": {
+        "type": "knn_vector",
+        "dimension": 64,
+        "data_type": "byte",
+        "method": {
+          "name": "hnsw",
+          "engine": "lucene",
+          "space_type": "cosinesimil",
+          "parameters": { "m": 16, "ef_construction": 100 }
+        }
+      }
+    }
+  }
+}
