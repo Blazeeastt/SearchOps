@@ -1,0 +1,206 @@
+"""Fast checks that need nothing running."""
+
+import json
+import re
+
+import pytest
+from searchops.causes import BY_NAME, CAUSES, TEAMS
+from searchops.control.fixes import FIXES, FixError, validate
+from searchops.control.runbook import RUNBOOK
+from searchops.data.generate import products
+from searchops.evaluation.relevance import CLASSES, judged_queries, ndcg
+from searchops.mcp_servers import policy
+from searchops.settings import REPO, settings
+
+# --- Synthetic catalogue ------------------------------------------------------------------------
+
+
+def test_the_same_seed_gives_the_same_catalogue():
+    assert list(products(300, 7, 0)) == list(products(300, 7, 0))
+    assert list(products(300, 7, 0)) != list(products(300, 8, 0))
+
+
+def test_a_block_does_not_depend_on_the_total():
+    assert list(products(10_050, 7, 0))[:20] == list(products(500_000, 7, 0))[:20]
+
+
+# --- Relevance metric ---------------------------------------------------------------------------
+
+
+def test_ndcg_rewards_good_results_near_the_top():
+    assert ndcg([3] * 10) == 1.0
+    assert ndcg([]) == 0.0
+    assert ndcg([3, 0, 0]) > ndcg([0, 0, 3])
+    assert ndcg([3] + [1] * 9, "brand") == 1.0
+
+
+def test_every_kind_of_query_is_judged():
+    queries = judged_queries()
+    assert {q.kind for q in queries} == set(CLASSES)
+    query = next(q for q in queries if q.kind == "attribute" and q.attribute == "color")
+    assert query.grade({"product_type": query.product_type, "color": query.value}) == 3
+    assert query.grade({"product_type": query.product_type, "color": "other"}) == 1
+    assert query.grade({"product_type": "other", "color": query.value}) == 0
+
+
+def test_unlisted_synonyms_stay_out_of_the_synonym_filter():
+    """Otherwise the semantic queries would measure the filter and not the vectors."""
+    rules = json.loads(settings().index_definition.read_text())["settings"]["analysis"]["filter"]["product_synonyms"][
+        "synonyms"
+    ]
+    listed = {word.strip() for rule in rules for word in rule.split(",")}
+    for query in judged_queries():
+        name = query.text.split(" ", 1)[1] if " " in query.text else query.text
+        if query.kind == "semantic":
+            assert name not in listed, query.text
+        if query.kind == "synonym":
+            assert name in listed, query.text
+
+
+# --- Permissions --------------------------------------------------------------------------------
+
+
+def test_tokens_cannot_be_forged_or_swapped():
+    token = policy.token_for("indexing")
+    assert policy.agent_of(token) == "indexing"
+    assert policy.agent_of(token.replace("indexing", "remediation")) is None
+    assert policy.agent_of("nobody.abc") is None
+    assert policy.agent_of("") is None
+
+
+def test_only_the_remediation_agent_can_propose():
+    assert [a for a in policy.ALLOWED if policy.may_call(a, "remediation", "propose_fix")] == ["remediation"]
+
+
+def test_no_tool_applies_a_fix():
+    names = {tool for servers in policy.ALLOWED.values() for tools in servers.values() for tool in tools}
+    assert not [n for n in names if re.search("apply|approve|execute|undo|rollback", n)]
+
+
+def test_specialists_see_only_their_own_area():
+    assert not policy.may_call("data_quality", "pipeline", "pipeline_status")
+    assert not policy.may_call("indexing", "catalogue", "supplier_changes")
+
+
+# --- Fixes --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        [],
+        None,
+        "restart_service",
+        [{"action": "drop_index", "params": {}}],
+        [{"action": "restart_service", "params": {}}],
+        [{"action": "lift_write_block", "params": {"index": "products"}}],
+        [{"action": "lift_write_block", "params": {}}] * 4,
+    ],
+)
+def test_proposals_outside_the_list_are_refused(steps):
+    with pytest.raises(FixError):
+        validate(steps)
+
+
+def test_a_valid_proposal_passes():
+    steps = [{"action": "restore_settings", "params": {"component": "relay"}}, {"action": "resync_products"}]
+    assert validate(steps)[1] == {"action": "resync_products", "params": {}}
+
+
+def test_every_cause_has_a_runbook_entry_that_names_real_fixes():
+    assert set(RUNBOOK) == set(BY_NAME)
+    for cause in CAUSES:
+        words = set(re.findall(r"[a-z_]+", " ".join(RUNBOOK[cause.name])))
+        assert words & set(FIXES), cause.name
+
+
+# --- Evaluation ---------------------------------------------------------------------------------
+
+
+def test_the_scored_set_is_balanced_and_separate_from_development():
+    from searchops.evaluation.run import dev_cases, test_cases
+
+    scored, dev = test_cases(), dev_cases()
+    failures = [c for c in scored if c.cause != "no_fault"]
+    assert len(failures) == 200 and len(scored) == 220
+    counts = [sum(c.cause == cause.name for c in failures) for cause in CAUSES]
+    assert max(counts) - min(counts) <= 1
+    assert sum(c.mechanism == "B" for c in failures) in range(90, 111)
+    assert not {c.mechanism for c in dev} & {"B"}
+    assert not {c.seed for c in dev} & {c.seed for c in scored}
+
+
+def test_a_symptom_never_names_the_cause():
+    from searchops.evaluation.failures import SYMPTOMS, VAGUE
+
+    for text in [VAGUE, *(t for texts in SYMPTOMS.values() for t in texts)]:
+        for cause in CAUSES:
+            assert cause.name not in text and cause.name.replace("_", " ") not in text.lower()
+
+
+def test_every_cause_has_both_mechanisms():
+    from searchops.evaluation import failures
+
+    for cause in CAUSES:
+        assert cause.team in TEAMS
+        assert hasattr(failures, f"{cause.name}_a") and hasattr(failures, f"{cause.name}_b")
+
+
+def test_default_settings_match_the_schema():
+    defaults = json.loads((REPO / "ops/searchops/evaluation/default_config.json").read_text())
+    schema = (REPO / "db/schema.sql").read_text()
+    for key, value in defaults.items():
+        found = re.search(rf"\('{key}',\s*'(.*?)', 'setup'\)", schema, re.DOTALL)
+        assert json.loads(found.group(1)) == value
+
+
+# --- What the agents read -----------------------------------------------------------------------
+
+
+def test_normal_values_are_not_marked_and_unusual_ones_are():
+    from searchops.mcp_servers import text
+
+    status = {
+        "1_catalogue": {"products_changed_recently": 141, "products_deleted_recently": 4},
+        "2_outbox": {"rows_waiting": 0},
+        "3_relay": {"responding": True, "published_upserts": 141, "published_deletes": 4, "errors": 0},
+        "4_queue": {"events_waiting": 81},
+        "5_indexer": {
+            "responding": True,
+            "received_upserts": 60,
+            "received_deletes": 4,
+            "written_upserts": 60,
+            "written_deletes": 4,
+            "skipped_because_index_has_newer_version": 5,
+            "sent_to_dead_letters": 2,
+            "retries": 0,
+        },
+    }
+    marked = [line for line in text.pipeline(status).splitlines() if "!" in line]
+    assert marked == ["4. ! queue: 81 events waiting for the indexer (normal 0)"]
+    assert "does not respond" in text.pipeline(status | {"5_indexer": {"responding": False}})
+
+
+def test_a_sale_is_not_marked_and_a_wrong_unit_is():
+    from searchops.mcp_servers import text
+
+    def feed(now):
+        return text.suppliers(
+            {
+                "busiest": [
+                    {
+                        "supplier": "SUP-001",
+                        "products_changed": 60,
+                        "of_which_new": 0,
+                        "median_price": {"before": 50.0, "now": now},
+                        "products_with_empty_field": "none",
+                        "products_that_changed_category": 0,
+                        "titles_with_odd_characters": 0,
+                    }
+                ]
+            }
+        )
+
+    assert "! median price" not in feed(38.0)
+    assert "! median price" in feed(5000.0)
+    assert "! median price" in feed(0.5)

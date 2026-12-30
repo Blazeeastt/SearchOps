@@ -86,14 +86,17 @@ public final class OutboxRelay implements Runnable {
 
         List<Future<RecordMetadata>> sends = new ArrayList<>(rows.size());
         for (Row row : rows) {
-            sends.add(row.delete() && !publishDeletes ? null : publisher.publish(row.sku(), row.event()));
+            var send = row.delete() && !publishDeletes ? null : publisher.publish(row.sku(), row.event());
+            sends.add(send);
+            // A row Kafka refuses outright, such as one that is too large, stops the batch here.
+            if (send != null && send.isDone() && send.state() == Future.State.FAILED) break;
         }
         publisher.flush();
 
         long lastDone = -1;
         int done = 0;
         Exception failure = null;
-        for (int i = 0; i < rows.size(); i++) {
+        for (int i = 0; i < sends.size(); i++) {
             try {
                 if (sends.get(i) != null) {
                     sends.get(i).get();

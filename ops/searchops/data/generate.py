@@ -37,7 +37,7 @@ def make_product(number: int, rng: random.Random) -> dict:
         "sku": sku_of(number),
         "title": f"{brand} {model} {adjective} {material} {kind.name}, {color}",
         "description": f"A {adjective} {color} {kind.name} in {material}, {use}. "
-                       f"{FEATURES[int(rng.random() * len(FEATURES))]}",
+        f"{FEATURES[int(rng.random() * len(FEATURES))]}",
         "brand": brand,
         "category": kind.category,
         "product_type": kind.name,
@@ -61,12 +61,15 @@ def products(count: int, seed: int, block: int) -> Iterator[dict]:
 def _load_blocks(job: tuple[str, int, int, list[int]]) -> int:
     url, count, seed, blocks = job
     rows = 0
-    with psycopg.connect(url) as db, db.cursor() as cursor:
-        with cursor.copy("COPY products (sku, version, doc) FROM STDIN") as copy:
-            for block in blocks:
-                for product in products(count, seed, block):
-                    copy.write_row((product["sku"], 1, json.dumps(product)))
-                    rows += 1
+    with (
+        psycopg.connect(url) as db,
+        db.cursor() as cursor,
+        cursor.copy("COPY products (sku, version, doc) FROM STDIN") as copy,
+    ):
+        for block in blocks:
+            for product in products(count, seed, block):
+                copy.write_row((product["sku"], 1, json.dumps(product)))
+                rows += 1
     return rows
 
 

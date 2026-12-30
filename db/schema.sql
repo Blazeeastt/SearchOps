@@ -8,6 +8,9 @@ CREATE TABLE IF NOT EXISTS products (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE INDEX IF NOT EXISTS products_updated_at ON products (updated_at);
+CREATE INDEX IF NOT EXISTS products_title ON products (md5(doc->>'title'));
+
 -- Every overwritten state is kept, which is what makes a bad supplier feed reversible.
 CREATE TABLE IF NOT EXISTS products_history (
     id          bigserial PRIMARY KEY,
@@ -56,7 +59,8 @@ CREATE TABLE IF NOT EXISTS config_history (
     version    int         NOT NULL,
     value      jsonb       NOT NULL,
     changed_by text        NOT NULL,
-    changed_at timestamptz NOT NULL DEFAULT now()
+    changed_at timestamptz NOT NULL DEFAULT now(),
+    known_good boolean     NOT NULL DEFAULT false  -- set when a healthy baseline is recorded
 );
 CREATE OR REPLACE FUNCTION keep_config_history() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -75,12 +79,6 @@ INSERT INTO runtime_config (key, value, changed_by) VALUES
                   "lexical_weight": 0.5, "vector_weight": 0.5, "embedding_version": "v1", "filters": []}', 'setup')
 ON CONFLICT (key) DO NOTHING;
 
--- Per-supplier statistics from the last time the catalogue was known to be healthy.
-CREATE TABLE IF NOT EXISTS supplier_baseline (
-    supplier text PRIMARY KEY,
-    stats    jsonb NOT NULL,
-    taken_at timestamptz NOT NULL DEFAULT now()
-);
 CREATE TABLE IF NOT EXISTS relevance_baseline (
     name     text PRIMARY KEY,
     scores   jsonb NOT NULL,
@@ -98,15 +96,15 @@ CREATE TABLE IF NOT EXISTS incidents (
     created_at timestamptz NOT NULL DEFAULT now(),
     closed_at  timestamptz
 );
+-- A proposal is a short list of steps from the fixed set in ops/searchops/control/fixes.py.
 CREATE TABLE IF NOT EXISTS proposals (
     id          bigserial PRIMARY KEY,
     incident_id bigint REFERENCES incidents (id),
-    action      text        NOT NULL,
-    params      jsonb       NOT NULL,
+    steps       jsonb       NOT NULL,
     rationale   text        NOT NULL,
     proposed_by text        NOT NULL,
     status      text        NOT NULL DEFAULT 'pending'
-        CHECK (status IN ('pending', 'approved', 'rejected', 'applying', 'applied', 'failed', 'rolled_back')),
+        CHECK (status IN ('pending', 'rejected', 'applying', 'applied', 'failed', 'rolled_back')),
     preview     jsonb,
     decided_by  text,
     decided_at  timestamptz,
@@ -129,6 +127,32 @@ CREATE OR REPLACE FUNCTION refuse_audit_change() RETURNS trigger LANGUAGE plpgsq
 BEGIN
     RAISE EXCEPTION 'audit_log is append-only';
 END $$;
+-- The only way to add a row. It takes a lock, so the chain cannot fork under concurrent writers.
+CREATE OR REPLACE FUNCTION append_audit(p_actor text, p_event text, p_detail jsonb) RETURNS bigint
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_prev text;
+    v_at   timestamptz := clock_timestamp();
+    v_id   bigint;
+BEGIN
+    PERFORM pg_advisory_xact_lock(7301002);
+    SELECT hash INTO v_prev FROM audit_log ORDER BY id DESC LIMIT 1;
+    v_prev := coalesce(v_prev, 'start');
+    INSERT INTO audit_log (at, actor, event, detail, prev_hash, hash)
+    VALUES (v_at, p_actor, p_event, p_detail, v_prev, audit_hash(v_prev, v_at, p_actor, p_event, p_detail))
+    RETURNING id INTO v_id;
+    RETURN v_id;
+END $$;
+CREATE OR REPLACE FUNCTION audit_hash(p_prev text, p_at timestamptz, p_actor text, p_event text, p_detail jsonb)
+RETURNS text LANGUAGE sql STABLE AS $$
+    SELECT encode(sha256(convert_to(concat_ws('|', p_prev, extract(epoch FROM p_at)::text, p_actor, p_event, p_detail::text), 'UTF8')), 'hex')
+$$;
+-- Returns the first row that no longer matches its hash or its predecessor, or nothing when intact.
+CREATE OR REPLACE FUNCTION first_broken_audit_row() RETURNS bigint LANGUAGE sql STABLE AS $$
+    SELECT id FROM (SELECT *, lag(hash, 1, 'start') OVER (ORDER BY id) AS expected FROM audit_log) a
+    WHERE prev_hash <> expected OR hash <> audit_hash(prev_hash, at, actor, event, detail)
+    ORDER BY id LIMIT 1
+$$;
 DROP TRIGGER IF EXISTS audit_is_append_only ON audit_log;
 CREATE TRIGGER audit_is_append_only BEFORE UPDATE OR DELETE ON audit_log
     FOR EACH ROW EXECUTE FUNCTION refuse_audit_change();
@@ -136,6 +160,7 @@ CREATE TRIGGER audit_is_append_only BEFORE UPDATE OR DELETE ON audit_log
 -- Database roles back up the tool permissions: even a tool with a bug cannot write what its role may not.
 DO $$
 BEGIN
+    -- Local passwords. Set real ones with ALTER ROLE anywhere else.
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'searchops_reader') THEN
         CREATE ROLE searchops_reader LOGIN PASSWORD 'reader';
     END IF;

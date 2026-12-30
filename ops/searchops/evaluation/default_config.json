@@ -1,0 +1,6 @@
+{
+  "relay": {"enabled": true, "batch_size": 500, "publish_deletes": true},
+  "indexer": {"paused": false, "apply_deletes": true, "embedding_version": "v1"},
+  "search": {"title_boost": 3.0, "brand_boost": 2.0, "category_boost": 1.5, "description_boost": 1.0,
+             "lexical_weight": 0.5, "vector_weight": 0.5, "embedding_version": "v1", "filters": []}
+}

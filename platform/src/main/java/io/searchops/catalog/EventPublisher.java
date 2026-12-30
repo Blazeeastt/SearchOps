@@ -3,6 +3,7 @@ package io.searchops.catalog;
 import io.searchops.core.Env;
 import java.util.Properties;
 import java.util.concurrent.Future;
+import org.apache.kafka.clients.CommonClientConfigs;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
@@ -18,6 +19,7 @@ public final class EventPublisher implements AutoCloseable {
     public EventPublisher() {
         Properties config = new Properties();
         config.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, Env.kafka());
+        config.put(CommonClientConfigs.SECURITY_PROTOCOL_CONFIG, Env.kafkaSecurity());
         config.put(ProducerConfig.ACKS_CONFIG, "all");
         config.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
         config.put(ProducerConfig.COMPRESSION_TYPE_CONFIG, "lz4");

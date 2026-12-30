@@ -26,7 +26,14 @@ def machine() -> dict:
     model = "unknown"
     cpuinfo = Path("/proc/cpuinfo")
     if cpuinfo.exists():
-        model = next((l.split(":", 1)[1].strip() for l in cpuinfo.read_text().splitlines() if l.startswith("model name")), model)
+        model = next(
+            (
+                line.split(":", 1)[1].strip()
+                for line in cpuinfo.read_text().splitlines()
+                if line.startswith("model name")
+            ),
+            model,
+        )
     memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
     return {"cpu": model, "cores": os.cpu_count(), "memory_gb": round(memory, 1), "os": platform.platform()}
 
@@ -40,8 +47,12 @@ def run(shards: int, readers: int, timeout: int) -> dict:
 
     index = f"{config.read_alias}-bench-{int(time.time())}"
     # Usual bulk-load settings: no periodic refresh, and fsync in the background.
-    load_settings = {"number_of_shards": shards, "refresh_interval": "-1",
-                     "translog.durability": "async", "translog.flush_threshold_size": "2gb"}
+    load_settings = {
+        "number_of_shards": shards,
+        "refresh_interval": "-1",
+        "translog.durability": "async",
+        "translog.flush_threshold_size": "2gb",
+    }
     search.create_index(index, load_settings)
     search.point_alias(config.write_alias, index, write=True)
     httpx.post(f"{config.indexer_url}/admin/reset-stats", headers=admin).raise_for_status()
@@ -82,8 +93,13 @@ def run(shards: int, readers: int, timeout: int) -> dict:
         "seconds_until_searchable": round(searchable, 1),
         "seconds_until_merges_settled": round(settled, 1),
         "products_per_second": round(count / searchable),
-        "index": {"name": index, "shards": shards, "load_settings": load_settings,
-                  "size_gb": round(stats["store"]["size_in_bytes"] / 2**30, 2), "segments": stats["segments"]["count"]},
+        "index": {
+            "name": index,
+            "shards": shards,
+            "load_settings": load_settings,
+            "size_gb": round(stats["store"]["size_in_bytes"] / 2**30, 2),
+            "segments": stats["segments"]["count"],
+        },
         "indexer_counters": counters,
         "progress": progress,
         "machine": machine(),

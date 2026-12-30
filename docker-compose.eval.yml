@@ -1,0 +1,33 @@
+# A second, isolated copy of the three services for the failure evaluation. It shares the database
+# server, Kafka and OpenSearch with the main stack but has its own database, topics and index:
+#   python -m searchops.evaluation.environment        (creates and fills it)
+name: searchops-eval
+
+x-java: &java
+  image: searchops-platform
+  network_mode: host
+
+services:
+  catalog:
+    <<: *java
+    command: ["catalog"]
+    environment: &env
+      SEARCHOPS_NAMESPACE: eval-
+      DATABASE_JDBC_URL: jdbc:postgresql://localhost:5432/searchops_eval
+      KAFKA_BOOTSTRAP: localhost:9092
+      OPENSEARCH_URL: http://localhost:9200
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-dev-admin}
+      INDEX_SHARDS: 1
+      KAFKA_PARTITIONS: 4
+      JAVA_TOOL_OPTIONS: -Xmx256m
+      PORT: 9081
+
+  indexer:
+    <<: *java
+    command: ["indexer"]
+    environment: { <<: *env, INDEXER_THREADS: 2, PORT: 9082 }
+
+  search:
+    <<: *java
+    command: ["search"]
+    environment: { <<: *env, PORT: 9083 }

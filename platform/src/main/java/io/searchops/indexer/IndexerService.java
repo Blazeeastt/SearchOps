@@ -10,6 +10,7 @@ import io.searchops.core.Stats;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
+import org.apache.kafka.clients.CommonClientConfigs;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
@@ -57,6 +58,7 @@ public final class IndexerService {
     private static Properties consumerConfig() {
         Properties config = new Properties();
         config.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, Env.kafka());
+        config.put(CommonClientConfigs.SECURITY_PROTOCOL_CONFIG, Env.kafkaSecurity());
         config.put(ConsumerConfig.GROUP_ID_CONFIG, groupId());
         config.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
         config.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
@@ -69,6 +71,7 @@ public final class IndexerService {
     private static Properties producerConfig() {
         Properties config = new Properties();
         config.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, Env.kafka());
+        config.put(CommonClientConfigs.SECURITY_PROTOCOL_CONFIG, Env.kafkaSecurity());
         config.put(ProducerConfig.ACKS_CONFIG, "all");
         config.put(ProducerConfig.MAX_REQUEST_SIZE_CONFIG, 4 * 1024 * 1024);
         return config;

@@ -16,7 +16,9 @@ class OpenSearchError(RuntimeError):
 
 class OpenSearch:
     def __init__(self, url: str | None = None):
-        self._http = httpx.Client(base_url=url or settings().opensearch_url, auth=settings().opensearch_auth, timeout=120)
+        self._http = httpx.Client(
+            base_url=url or settings().opensearch_url, auth=settings().opensearch_auth, timeout=120
+        )
 
     def call(self, method: str, path: str, body: Any = None, *, missing_ok: bool = False) -> dict:
         response = self._http.request(method, path, json=body)

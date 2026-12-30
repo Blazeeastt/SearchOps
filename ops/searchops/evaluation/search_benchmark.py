@@ -23,17 +23,27 @@ from searchops.settings import settings
 
 def recall(search: OpenSearch, index: str, samples: int = 50) -> float:
     """Share of the true ten nearest neighbours that the graph search finds, comparing by score."""
-    random_docs = {"function_score": {"query": {"exists": {"field": "embedding"}}, "random_score": {"seed": 5, "field": "_seq_no"}}}
+    random_docs = {
+        "function_score": {"query": {"exists": {"field": "embedding"}}, "random_score": {"seed": 5, "field": "_seq_no"}}
+    }
     hits = search.call("POST", f"/{index}/_search", {"size": samples, "query": random_docs, "_source": ["embedding"]})
     found = []
     for hit in hits["hits"]["hits"]:
         vector = hit["_source"]["embedding"]
         body = {"size": 10, "_source": False}
-        graph = search.call("POST", f"/{index}/_search", body | {"query": {"knn": {"embedding": {"vector": vector, "k": 100}}}})
-        script = {"source": "knn_score", "lang": "knn",
-                  "params": {"field": "embedding", "query_value": vector, "space_type": "cosinesimil"}}
-        exact = search.call("POST", f"/{index}/_search",
-                            body | {"query": {"script_score": {"query": {"exists": {"field": "embedding"}}, "script": script}}})
+        graph = search.call(
+            "POST", f"/{index}/_search", body | {"query": {"knn": {"embedding": {"vector": vector, "k": 100}}}}
+        )
+        script = {
+            "source": "knn_score",
+            "lang": "knn",
+            "params": {"field": "embedding", "query_value": vector, "space_type": "cosinesimil"},
+        }
+        exact = search.call(
+            "POST",
+            f"/{index}/_search",
+            body | {"query": {"script_score": {"query": {"exists": {"field": "embedding"}}, "script": script}}},
+        )
         # The scan scores 1 + cosine and the graph scores half of that.
         cutoff = exact["hits"]["hits"][-1]["_score"] / 2 - 1e-5
         found.append(sum(h["_score"] >= cutoff for h in graph["hits"]["hits"]) / 10)
@@ -55,9 +65,18 @@ def latency(clients: int, repeats: int = 4) -> dict:
         with ThreadPoolExecutor(clients) as pool:
             times = sorted(pool.map(once, texts))
         elapsed = time.perf_counter() - started
-    pick = lambda q: round(times[int(len(times) * q)], 1)  # noqa: E731
-    return {"clients": clients, "queries": len(times), "p50_ms": pick(0.5), "p95_ms": pick(0.95), "p99_ms": pick(0.99),
-            "queries_per_second": round(len(times) / elapsed)}
+
+    def pick(quantile: float) -> float:
+        return round(times[int(len(times) * quantile)], 1)
+
+    return {
+        "clients": clients,
+        "queries": len(times),
+        "p50_ms": pick(0.5),
+        "p95_ms": pick(0.95),
+        "p99_ms": pick(0.99),
+        "queries_per_second": round(len(times) / elapsed),
+    }
 
 
 def sync_delay(samples: int = 30) -> dict:
@@ -93,8 +112,14 @@ def main() -> None:
     for mode in ("lexical", "vector", "hybrid"):
         quality[mode] = evaluate(mode)
         quality[mode].pop("worst")
-    result = {"products": search.count(index), "ndcg_at_10": quality, "vector_recall_at_10": recall(search, index),
-              "latency": [latency(1), latency(4)], "sync_delay": sync_delay(), "machine": machine()}
+    result = {
+        "products": search.count(index),
+        "ndcg_at_10": quality,
+        "vector_recall_at_10": recall(search, index),
+        "latency": [latency(1), latency(4)],
+        "sync_delay": sync_delay(),
+        "machine": machine(),
+    }
     print(json.dumps(result, indent=2))
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)

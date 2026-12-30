@@ -18,6 +18,7 @@ class Settings:
     opensearch_url: str
     opensearch_auth: tuple[str, str] | None
     kafka: str
+    kafka_security: str
     namespace: str
     catalog_url: str
     indexer_url: str
@@ -27,6 +28,10 @@ class Settings:
     model_provider: str
     model_id: str
     model_url: str
+
+    @property
+    def kafka_client(self) -> dict:
+        return {"bootstrap_servers": self.kafka.split(","), "security_protocol": self.kafka_security}
 
     @property
     def read_alias(self) -> str:
@@ -63,13 +68,14 @@ def _from_env() -> Settings:
         opensearch_url=env("OPENSEARCH_URL", "http://localhost:9200"),
         opensearch_auth=(os_user, env("OPENSEARCH_PASSWORD", "")) if os_user else None,
         kafka=env("KAFKA_BOOTSTRAP", "localhost:9092"),
+        kafka_security=env("KAFKA_SECURITY_PROTOCOL", "PLAINTEXT"),
         namespace=env("SEARCHOPS_NAMESPACE", ""),
         catalog_url=env("CATALOG_URL", "http://localhost:8081"),
         indexer_url=env("INDEXER_URL", "http://localhost:8082"),
         search_url=env("SEARCH_URL", "http://localhost:8083"),
         admin_token=env("ADMIN_TOKEN", "dev-admin"),
         index_definition=Path(env("INDEX_DEFINITION", str(REPO / "platform/src/main/resources/index/products.json"))),
-        model_provider=env("MODEL_PROVIDER", "llamacpp"),
+        model_provider=env("MODEL_PROVIDER", "local"),
         model_id=env("MODEL_ID", ""),
         model_url=env("MODEL_URL", "http://localhost:8080"),
     )

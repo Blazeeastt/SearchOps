@@ -14,6 +14,8 @@ public final class Env {
     }
 
     public static String kafka() { return get("KAFKA_BOOTSTRAP", "localhost:9092"); }
+    /** PLAINTEXT on a laptop, SSL against a managed broker. */
+    public static String kafkaSecurity() { return get("KAFKA_SECURITY_PROTOCOL", "PLAINTEXT"); }
     public static String openSearch() { return get("OPENSEARCH_URL", "http://localhost:9200"); }
     public static String jdbcUrl() { return get("DATABASE_JDBC_URL", "jdbc:postgresql://localhost:5432/searchops"); }
     public static String dbUser() { return get("DATABASE_USER", "searchops"); }

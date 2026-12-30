@@ -25,6 +25,14 @@ class QueryBuilderTest {
     }
 
     @Test
+    void weightsAreARatioAndAlwaysAddUpToOne() throws Exception {
+        var body = QueryBuilder.build("sofa", VECTOR, Mode.HYBRID, 10,
+                config("{\"lexical_weight\":0.45,\"vector_weight\":0.5}"), null);
+        var weights = body.at("/search_pipeline/phase_results_processors/0/normalization-processor/combination/parameters/weights");
+        assertEquals("[0.474,0.526]", weights.toString());
+    }
+
+    @Test
     void aQueryWithoutAVectorFallsBackToWords() throws Exception {
         var body = QueryBuilder.build("zzz", null, Mode.HYBRID, 10, config("{}"), null);
         assertTrue(body.at("/query/hybrid").isMissingNode());

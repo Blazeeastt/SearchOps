@@ -84,9 +84,12 @@ public final class QueryBuilder {
         processor.putObject("normalization").put("technique", "min_max");
         ObjectNode combination = processor.putObject("combination");
         combination.put("technique", "arithmetic_mean");
-        combination.putObject("parameters").putArray("weights")
-                .add(config.path("lexical_weight").asDouble(0.5))
-                .add(config.path("vector_weight").asDouble(0.5));
+        // OpenSearch refuses weights that do not add up to 1, so the settings are treated as a ratio.
+        double lexical = Math.max(0, config.path("lexical_weight").asDouble(0.5));
+        double vector = Math.max(0, config.path("vector_weight").asDouble(0.5));
+        double sum = lexical + vector;
+        double share = sum == 0 ? 0.5 : Math.round(lexical / sum * 1000) / 1000.0;
+        combination.putObject("parameters").putArray("weights").add(share).add(Math.round((1 - share) * 1000) / 1000.0);
         return pipeline;
     }
 }

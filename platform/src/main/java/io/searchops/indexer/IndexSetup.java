@@ -44,7 +44,8 @@ public final class IndexSetup {
     }
 
     private static void ensureTopics() throws Exception {
-        try (Admin admin = Admin.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, Env.kafka()))) {
+        try (Admin admin = Admin.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, Env.kafka(),
+                AdminClientConfig.SECURITY_PROTOCOL_CONFIG, Env.kafkaSecurity()))) {
             int partitions = Env.getInt("KAFKA_PARTITIONS", 8);
             short replicas = (short) Env.getInt("KAFKA_REPLICATION", 1);
             for (var topic : List.of(new NewTopic(Env.changesTopic(), partitions, replicas),

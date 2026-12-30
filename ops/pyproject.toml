@@ -30,3 +30,7 @@ markers = ["live: needs the running stack"]
 
 [tool.ruff]
 line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "PLW"]
+ignore = ["E501"]  # the formatter wraps code; long strings stay whole

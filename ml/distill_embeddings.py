@@ -38,9 +38,7 @@ def teacher_vectors(url: str, ids: list[int], cls: int, sep: int, batch: int = 5
     started = time.time()
     for start in range(0, len(ids), batch):
         body = json.dumps({"input": [[cls, i, sep] for i in ids[start : start + batch]]}).encode()
-        request = urllib.request.Request(
-            f"{url}/v1/embeddings", body, {"Content-Type": "application/json"}
-        )
+        request = urllib.request.Request(f"{url}/v1/embeddings", body, {"Content-Type": "application/json"})
         with urllib.request.urlopen(request) as response:
             data = sorted(json.load(response)["data"], key=lambda d: d["index"])
         rows.extend(d["embedding"] for d in data)
@@ -82,7 +80,7 @@ def main() -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("wb") as handle:
         handle.write(struct.pack("<ii", len(vocab), args.dim))
-        for row_scale, row in zip(scale, table):
+        for row_scale, row in zip(scale, table, strict=True):
             handle.write(struct.pack("<f", row_scale))
             handle.write(row.tobytes())
     with gzip.GzipFile(out.with_name("vocab.txt.gz"), "wb", mtime=0) as handle:
