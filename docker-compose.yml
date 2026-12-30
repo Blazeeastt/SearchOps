@@ -1,0 +1,103 @@
+# Everything runs on one machine. The plain command starts the search platform and the console:
+#   docker compose up -d --build
+name: searchops
+
+x-java: &java
+  build: ./platform
+  image: searchops-platform
+  restart: unless-stopped
+  environment: &java-env
+    DATABASE_JDBC_URL: jdbc:postgresql://postgres:5432/searchops
+    KAFKA_BOOTSTRAP: kafka:19092
+    OPENSEARCH_URL: http://opensearch:9200
+    ADMIN_TOKEN: ${ADMIN_TOKEN:-dev-admin}
+  depends_on:
+    postgres: { condition: service_healthy }
+    kafka: { condition: service_healthy }
+    opensearch: { condition: service_healthy }
+
+x-python: &python
+  build: { context: ., dockerfile: ops/Dockerfile }
+  image: searchops-ops
+  restart: unless-stopped
+  environment: &python-env
+    DATABASE_HOST: postgres:5432
+    KAFKA_BOOTSTRAP: kafka:19092
+    OPENSEARCH_URL: http://opensearch:9200
+    CATALOG_URL: http://catalog:8081
+    INDEXER_URL: http://indexer:8082
+    SEARCH_URL: http://search:8083
+    ADMIN_TOKEN: ${ADMIN_TOKEN:-dev-admin}
+    MODEL_PROVIDER: ${MODEL_PROVIDER:-llamacpp}
+    MODEL_ID: ${MODEL_ID:-}
+    MODEL_URL: ${MODEL_URL:-http://model:8080}
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment: { POSTGRES_USER: searchops, POSTGRES_PASSWORD: searchops, POSTGRES_DB: searchops }
+    command: ["postgres", "-c", "shared_buffers=512MB", "-c", "max_wal_size=8GB", "-c", "synchronous_commit=off"]
+    ports: ["127.0.0.1:5432:5432"]
+    volumes:
+      - postgres:/var/lib/postgresql
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "searchops", "-h", "127.0.0.1"], interval: 3s, retries: 30 }
+
+  kafka:
+    image: apache/kafka:4.4.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: HOST://0.0.0.0:9092,DOCKER://0.0.0.0:19092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: HOST://localhost:9092,DOCKER://kafka:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: HOST:PLAINTEXT,DOCKER:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: DOCKER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx1g
+    ports: ["127.0.0.1:9092:9092"]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:19092 > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  opensearch:
+    image: opensearchproject/opensearch:3.10.1
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      DISABLE_PERFORMANCE_ANALYZER_AGENT_CLI: "true"
+      OPENSEARCH_JAVA_OPTS: ${OPENSEARCH_JAVA_OPTS:--Xms4g -Xmx4g}
+      cluster.routing.allocation.disk.threshold_enabled: "false"
+    ports: ["127.0.0.1:9200:9200"]
+    volumes: ["opensearch:/usr/share/opensearch/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s localhost:9200/_cluster/health | grep -qE 'green|yellow'"]
+      interval: 5s
+      retries: 40
+
+  catalog:
+    <<: *java
+    command: ["catalog"]
+    ports: ["127.0.0.1:8081:8081"]
+
+  indexer:
+    <<: *java
+    command: ["indexer"]
+    ports: ["127.0.0.1:8082:8082"]
+
+  search:
+    <<: *java
+    command: ["search"]
+    ports: ["127.0.0.1:8083:8083"]
+
+volumes:
+  postgres:
+  opensearch:
