@@ -80,7 +80,10 @@ def run(shards: int, readers: int, timeout: int) -> dict:
     if count != expected:
         raise AssertionError(f"index holds {count:,} products, expected {expected:,}")
 
-    search.call("PUT", f"/{index}/_settings", {"index": {"refresh_interval": "1s", "translog.durability": "request"}})
+    # Back to normal settings. The flush matters: without it, a restart would replay the whole load.
+    normal = {"refresh_interval": "1s", "translog.durability": "request", "translog.flush_threshold_size": None}
+    search.call("PUT", f"/{index}/_settings", {"index": normal})
+    search.call("POST", f"/{index}/_flush")
     search.point_alias(config.read_alias, index)
     while search.call("GET", f"/{index}/_stats/merge")["_all"]["total"]["merges"]["current"] > 0:
         time.sleep(1)

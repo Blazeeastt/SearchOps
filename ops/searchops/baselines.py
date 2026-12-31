@@ -17,6 +17,8 @@ from searchops.evaluation.relevance import evaluate
 def record() -> None:
     for mode in ("hybrid", "lexical", "vector"):
         scores = evaluate(mode)
+        if "failed_queries" in scores:
+            raise RuntimeError(f"search is not healthy, so there is no baseline to take: {scores['first_error']}")
         scores.pop("worst")
         with database.connect("admin") as db:
             db.execute(

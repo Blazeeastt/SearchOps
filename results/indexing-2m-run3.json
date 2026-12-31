@@ -1,0 +1,120 @@
+{
+  "started_at": "2026-12-31T02:16:02+00:00",
+  "products": 2000000,
+  "seconds_until_acknowledged": 222.6,
+  "seconds_until_searchable": 223.4,
+  "seconds_until_merges_settled": 223.5,
+  "products_per_second": 8953,
+  "index": {
+    "name": "products-bench-1798683362",
+    "shards": 2,
+    "load_settings": {
+      "number_of_shards": 2,
+      "refresh_interval": "-1",
+      "translog.durability": "async",
+      "translog.flush_threshold_size": "2gb"
+    },
+    "size_gb": 0.64,
+    "segments": 21
+  },
+  "indexer_counters": {
+    "indexed_upserts": 2000000,
+    "received_upserts": 2000000
+  },
+  "progress": [
+    {
+      "seconds": 1.0,
+      "indexed": 6610
+    },
+    {
+      "seconds": 11.2,
+      "indexed": 102199
+    },
+    {
+      "seconds": 21.4,
+      "indexed": 219752
+    },
+    {
+      "seconds": 31.5,
+      "indexed": 326281
+    },
+    {
+      "seconds": 41.7,
+      "indexed": 418425
+    },
+    {
+      "seconds": 52.0,
+      "indexed": 494425
+    },
+    {
+      "seconds": 62.2,
+      "indexed": 573305
+    },
+    {
+      "seconds": 72.4,
+      "indexed": 662378
+    },
+    {
+      "seconds": 82.6,
+      "indexed": 752378
+    },
+    {
+      "seconds": 92.9,
+      "indexed": 848228
+    },
+    {
+      "seconds": 103.1,
+      "indexed": 950364
+    },
+    {
+      "seconds": 113.3,
+      "indexed": 1034899
+    },
+    {
+      "seconds": 123.5,
+      "indexed": 1113576
+    },
+    {
+      "seconds": 133.8,
+      "indexed": 1201576
+    },
+    {
+      "seconds": 143.9,
+      "indexed": 1301279
+    },
+    {
+      "seconds": 154.1,
+      "indexed": 1387014
+    },
+    {
+      "seconds": 164.3,
+      "indexed": 1465014
+    },
+    {
+      "seconds": 174.6,
+      "indexed": 1566316
+    },
+    {
+      "seconds": 184.8,
+      "indexed": 1672234
+    },
+    {
+      "seconds": 195.0,
+      "indexed": 1758518
+    },
+    {
+      "seconds": 205.3,
+      "indexed": 1838023
+    },
+    {
+      "seconds": 215.4,
+      "indexed": 1942216
+    }
+  ],
+  "machine": {
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+    "cores": 4,
+    "memory_gb": 15.7,
+    "os": "Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39"
+  }
+}

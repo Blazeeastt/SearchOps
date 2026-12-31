@@ -11,17 +11,65 @@ SearchOps has two halves:
   They name one root cause, propose a fix from a fixed list, and stop. A person approves it. Then the
   platform applies it, measures search quality, and takes it back if quality fell.
 
+One investigation, as it ran on 2 million products after someone put a write block on the index:
+
+```text
+report      "Merchants say that changes they made today do not show up in search."
+supervisor  reads the dashboard, asks the indexing specialist
+indexing    pipeline_status            ! queue: 60 events waiting for the indexer (normal 0)
+                                       ! 54 retries because the index refused a write (normal 0)
+            index_status               ! 2000000 products, write block: write
+            compare_source_and_index   ! 60 still show their old data in search
+            finding                    index_write_block
+supervisor  diagnosis                  index_write_block
+remediation runbook, preview_fix, propose_fix: lift_write_block
+person      approves
+platform    applies it, waits until the queue is empty: 60 of 60 changes visible in search
+```
+
 ## Measured results
 
 All numbers come from one machine, a cloud VM with 4 cores (Intel Xeon, 2.3 GHz) and 16 GB of memory that also
-ran PostgreSQL, Kafka and OpenSearch. The products are synthetic. The raw output is in `results/`.
+ran PostgreSQL, Kafka and OpenSearch. The products are synthetic. The raw output is in [`results/`](results).
 
-**Not finished yet.** The final indexing benchmark and the 220-case diagnosis test still have to run. Their raw output and
-a summary will be added here when they have, whatever they show.
+### Indexing 2 million products
+
+| | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| Seconds until every product is searchable | 206 | 214 | 223 |
+| Products per second | 9,716 | 9,345 | 8,953 |
+
+The clock starts when the backfill is requested. It stops when OpenSearch has refreshed and counts all 2,000,000 products,
+vectors included. The median is 3 minutes 34 seconds. Generating the products and filling PostgreSQL happens before that and is not
+counted. The index has 2 shards and no replicas, and the load uses the usual bulk settings: no periodic refresh, and
+the write log flushed in the background. OpenSearch had a 4 GB heap.
+
+### Search on those 2 million products
+
+| Ranking quality, NDCG@10 over 307 queries | Words | Vectors | Both |
+|---|---|---|---|
+| All queries | 0.88 | 0.75 | 0.92 |
+| Exact names | 1.00 | 0.98 | 1.00 |
+| Names with a color or material | 1.00 | 0.99 | 1.00 |
+| Brand names | 1.00 | 0.37 | 1.00 |
+| Synonyms, such as couch for sofa | 1.00 | 0.52 | 0.98 |
+| Related words, such as swivel chair for office chair | 0.14 | 0.44 | 0.43 |
+
+| | |
+|---|---|
+| Latency through the search API, one client | 7.5 ms median, 13.7 ms at the 95th percentile |
+| Latency, four clients at once | 18.4 ms median, 35.5 ms at the 95th percentile |
+| Vector recall@10 against an exact scan | 0.976 |
+| Time from a catalogue change to its search result | 1.02 s median, 1.07 s at most, over 30 changes |
+
+### Root causes
+
+**Still running.** The scored test has 220 cases and takes several hours on this machine. Its result will be added here when it
+has finished, whatever it shows.
 
 ## Run it
 
-You need Docker with about 8 GB of memory, and Python 3.11 or newer.
+You need Python 3.11 or newer and Docker with about 6 GB of memory, or 12 GB with the local model.
 
 ```bash
 docker compose up -d --build                         # platform, MCP servers, console
@@ -37,15 +85,15 @@ Then open the console at <http://localhost:5173>.
 The agents need a language model. Any OpenAI-compatible server works if it supports JSON-schema output:
 
 ```bash
-# A local model on the CPU, 2.5 GB. This is the one the diagnosis test uses.
-docker model pull ai/qwen3:4b-instruct-2507-q4_K_M      # or any other GGUF file
+# A local model on the CPU, 2.4 GB. The results on this page used it, quantised to Q4_0.
+# Put a GGUF file of Qwen3-4B-Instruct-2507 into a folder first.
 MODEL_DIR=/path/to/models MODEL_FILE=qwen3-4b.gguf docker compose --profile model up -d
 
 # Or a server you already have
 MODEL_URL=http://host.docker.internal:8000 MODEL_ID=my-model docker compose up -d
 ```
 
-`MODEL_PROVIDER=bedrock` with a `MODEL_ID` switches to Amazon Bedrock. That path is written but has not been run yet.
+`MODEL_PROVIDER=bedrock` with a `MODEL_ID` switches to Amazon Bedrock. That path is written but has never been run.
 
 Break something and watch:
 
@@ -54,7 +102,8 @@ curl -X PUT -H 'Content-Type: application/json' localhost:9200/products-write/_s
      -d '{"index.blocks.write": true}'
 ```
 
-Change a few products, report "changes do not show up" in the console, and an investigation starts.
+Change a few products through `PUT localhost:8081/products/{sku}`, then report "changes do not show up" in the console.
+The agents investigate, and a fix appears for you to approve. On a CPU that takes a minute or two.
 
 ## How it works
 
@@ -132,7 +181,8 @@ two mechanisms each. Containers are frozen, rows are deleted, aliases are moved.
 - Every case has harmless noise on top: small setting changes, a few dead letters, a supplier on sale.
 - The agents get one sentence from a user, such as "Click-through on search results fell this morning". In a quarter
   of the cases the sentence says nothing useful. The label never leaves the injector.
-- The prompts and tool texts are frozen in a commit before the scored run, and each case ran once.
+- The prompts, tools, rules and scoring were frozen in commit [`c03721d`](https://github.com/Blazeeastt/SearchOps/commit/c03721d)
+  before the scored run.
 - [A baseline](ops/searchops/evaluation/rules.py) of plain if-statements sees the same measurements.
 
 Repeat it:
@@ -141,6 +191,16 @@ Repeat it:
 python -m searchops.evaluation.environment                       # an isolated copy with 20,000 products
 python -m searchops.evaluation.run --set test --who rules agents --fix
 python -m searchops.evaluation.score results/root-cause-test.jsonl
+```
+
+The indexing and search numbers come from:
+
+```bash
+OPENSEARCH_JAVA_OPTS="-Xms4g -Xmx4g" docker compose up -d opensearch
+python -m searchops.data.generate --count 2000000
+python -m searchops.evaluation.index_benchmark --out results/indexing-2m-run1.json
+python -m searchops.baselines
+python -m searchops.evaluation.search_benchmark --out results/search-2m.json
 ```
 
 ## Known limits
@@ -168,6 +228,7 @@ python -m searchops.evaluation.score results/root-cause-test.jsonl
 | [`infra/`](infra) | AWS CDK stack |
 | [`ml/`](ml) | How the embedding table was made |
 | [`db/`](db) | Database schema, roles and the audit functions |
+| [`results/`](results) | Raw output of every measurement in this file |
 
 ```bash
 cd platform && mvn package          # Java tests

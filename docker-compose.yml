@@ -74,14 +74,14 @@ services:
       DISABLE_SECURITY_PLUGIN: "true"
       DISABLE_INSTALL_DEMO_CONFIG: "true"
       DISABLE_PERFORMANCE_ANALYZER_AGENT_CLI: "true"
-      OPENSEARCH_JAVA_OPTS: ${OPENSEARCH_JAVA_OPTS:--Xms4g -Xmx4g}
+      OPENSEARCH_JAVA_OPTS: ${OPENSEARCH_JAVA_OPTS:--Xms2g -Xmx2g}
       cluster.routing.allocation.disk.threshold_enabled: "false"
     ports: ["127.0.0.1:9200:9200"]
     volumes: ["opensearch:/usr/share/opensearch/data"]
     healthcheck:
       test: ["CMD-SHELL", "curl -s localhost:9200/_cluster/health | grep -qE 'green|yellow'"]
       interval: 5s
-      retries: 40
+      retries: 60
 
   catalog:
     <<: *java
