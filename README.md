@@ -64,8 +64,31 @@ the write log flushed in the background. OpenSearch had a 4 GB heap.
 
 ### Root causes
 
-**Still running.** The scored test has 220 cases and takes several hours on this machine. Its result will be added here when it
-has finished, whatever it shows.
+A failure is injected into a running copy of the platform, and the agents have to name its cause out of 18.
+They ran on Qwen3-4B, a small open model, on the CPU of the same machine.
+
+| | Agents | Plain rules (baseline) |
+|---|---|---|
+| Correct root cause | **185 of 200 (92.5%)** | 200 of 200 (100%) |
+| 95% interval | 88.0% to 95.4% | 98.1% to 100% |
+| Kinds of failure used during development | 101 of 108 (93.5%) | 108 of 108 |
+| Kinds of failure held out until this run | 84 of 92 (91.3%) | 92 of 92 |
+| Healthy platform, no false alarm | 13 of 20 (65%) | 20 of 20 |
+| Median time per case | 49 seconds | 0.2 seconds |
+
+**The rules win.** On failures this clean, a page of if-statements over the same measurements is faster and more accurate
+than a small model. What the agents add is around the diagnosis: they start from a complaint in plain words, explain the evidence, and
+prepare a fix. A sensible production setup would run the rules first and ask the agents about the rest.
+
+**Where the agents go wrong.** Every case contains harmless noise. In 15 of their 22 wrong answers the agents blamed it: a supplier on
+sale read as wrong prices, or a small settings change read as missing synonyms. That is also behind the 7 false alarms.
+
+**Fixes.** For the first 36 cases, 33 of them failures, the evaluation also approved whatever fix the agents proposed. The platform was healthy again in
+29 of 33. Two of the other four followed a wrong diagnosis, and in two the fix
+stopped the cause but left the earlier damage in place.
+
+The table per root cause is in [`results/root-cause-test.md`](results/root-cause-test.md), and every answer with its full trace is in
+[`results/root-cause-test.jsonl`](results/root-cause-test.jsonl).
 
 ## Run it
 
@@ -177,12 +200,14 @@ two mechanisms each. Containers are frozen, rows are deleted, aliases are moved.
 
 - The agents and the rules were developed against mechanism A only, with their own random seeds. Mechanism B stayed
   unseen until the scored run.
-- The scored set has 200 failures, half of them mechanism B, plus 20 cases where nothing is wrong.
+- The scored set has 200 failures, 92 of them mechanism B, plus 20 cases where nothing is wrong.
 - Every case has harmless noise on top: small setting changes, a few dead letters, a supplier on sale.
 - The agents get one sentence from a user, such as "Click-through on search results fell this morning". In a quarter
   of the cases the sentence says nothing useful. The label never leaves the injector.
 - The prompts, tools, rules and scoring were frozen in commit [`c03721d`](https://github.com/Blazeeastt/SearchOps/commit/c03721d)
-  before the scored run.
+  before the scored run. One thing changed during it: after a wrong diagnosis in case 20, the fix agent repeated a refused proposal without
+  end, so it now stops after ten calls. That case was not repeated and counts as wrong. Cases 21 and 22 ran again, because two runs had
+  overlapped by mistake.
 - [A baseline](ops/searchops/evaluation/rules.py) of plain if-statements sees the same measurements.
 
 Repeat it:
@@ -207,8 +232,8 @@ python -m searchops.evaluation.search_benchmark --out results/search-2m.json
 
 - **Synthetic data.** Products and search judgements come from the same generator. They show that the ranking works and
   notice when it breaks. They say nothing about how real shoppers would rate it.
-- **One author.** The same person wrote the failures, the tools and the prompts. Real incidents are messier, and
-  can have two causes at once.
+- **One author.** The same person wrote the failures, the tools, the prompts and the rules, and knew both kinds of each
+  failure. Real incidents are messier, and can have two causes at once.
 - **The tools do part of the work.** They mark values outside their normal range with "!". The agents decide what
   the marks mean together.
 - **One small machine.** There is a single node of everything, no replicas and no network between them. A cluster would behave
