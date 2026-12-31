@@ -2,6 +2,7 @@
 
 Raw JSON made small models mix numbers up. Every line here names one thing, gives its value and says
 what is normal. A "!" marks a value outside its normal range, the way a dashboard turns a tile red.
+What is normal is summed up in a few words, so that the unusual lines stand out.
 The marks say that something is unusual and never which root cause explains it.
 """
 
@@ -12,6 +13,13 @@ FEW = 25  # retries of old events, stray test events and the like stay below thi
 
 def _flag(unusual: bool) -> str:
     return "! " if unusual else ""
+
+
+def _join(lines: list[str]) -> str:
+    """The lines, and a word at the end when nothing in them is unusual."""
+    if not any("! " in line for line in lines):
+        lines = [*lines, "Nothing is marked here: all of this is normal."]
+    return "\n".join(lines)
 
 
 def overview(o: dict) -> str:
@@ -56,15 +64,20 @@ def pipeline(p: dict) -> str:
         return "\n".join([*lines, "5. ! indexer: does not respond"])
     refused, skipped = i["sent_to_dead_letters"], i["skipped_because_index_has_newer_version"]
     lines += [
-        f"5. indexer: received {i['received_upserts']} changes and {i['received_deletes']} deletes",
-        f"   wrote {i['written_upserts']} changes and {i['written_deletes']} deletes",
-        f"   {_flag(i['retries'] > 0)}{i['retries']} retries because the index refused a write (normal 0)",
-        f"   {_flag(refused > FEW)}{refused} events sent to dead letters (normal up to {FEW})",
-        f"   {_flag(skipped > FEW)}{skipped} events skipped because search holds a higher version number (normal up to {FEW})",
+        f"5. indexer: received {i['received_upserts']} changes and {i['received_deletes']} deletes, "
+        f"wrote {i['written_upserts']} changes and {i['written_deletes']} deletes"
     ]
-    if "last_error" in i:
+    unusual = [
+        (i["retries"] > 0, f"{i['retries']} retries because the index refused a write (normal 0)"),
+        (refused > FEW, f"{refused} events sent to dead letters (normal up to {FEW})"),
+        (skipped > FEW, f"{skipped} events skipped because search holds a higher version number (normal up to {FEW})"),
+    ]
+    lines += [f"   ! {text}" for marked, text in unusual if marked]
+    if not any(marked for marked, _ in unusual):
+        lines.append("   retries, dead letters and skipped events: normal")
+    elif "last_error" in i:
         lines.append(f"   last indexer error: {i['last_error']}")
-    return "\n".join(lines)
+    return _join(lines)
 
 
 def index(s: dict) -> str:
@@ -77,7 +90,7 @@ def index(s: dict) -> str:
         lines.append(
             f"{_flag(bool(blocks))}{name}: {info['products']} products, {'write block: ' + blocks if blocks else 'no write block'}"
         )
-    return "\n".join(lines)
+    return _join(lines)
 
 
 STATES = {
@@ -96,7 +109,7 @@ def comparison(c: dict) -> str:
         group = c[key]
         lines.append(f"{label}: {group['checked']} checked, {group['in_step']} match")
         lines += [f"  {_flag(group[s] > 1)}{group[s]} {text}" for s, text in STATES.items() if s in group]
-    return "\n".join(lines)
+    return _join(lines)
 
 
 def dead_letters(d: dict) -> str:
@@ -104,8 +117,13 @@ def dead_letters(d: dict) -> str:
         return "no dead letters"
     lines = [f"{_flag(d['total'] > FEW)}{d['total']} dead letters (normal up to {FEW})"]
     for reason, group in d["by_reason"].items():
-        lines.append(f"{group['events']} x {reason}, for example: {group['samples'][0]['error']}")
-    return "\n".join(lines)
+        what = (
+            "events the indexer could not read"
+            if reason == "malformed_event"
+            else "readable events whose product the index refused because of a value"
+        )
+        lines.append(f"{group['events']} {what}, for example: {group['samples'][0]['error']}")
+    return _join(lines)
 
 
 def changes(entries: list[dict]) -> str:
@@ -144,27 +162,34 @@ def suppliers(s: dict) -> str:
             lines.append(
                 f"  ! {field} has an unusual type in {bad['products']} products, for example {bad['sample']!r}"
             )
-        empty = feed["products_with_empty_field"]
-        lines.append(
-            "  no empty fields"
-            if empty == "none"
-            else f"  {_flag(max(empty.values()) > most)}empty fields: "
-            + ", ".join(f"{f} in {n} products" for f, n in empty.items())
-        )
+        normal = []
+        empty = {} if feed["products_with_empty_field"] == "none" else feed["products_with_empty_field"]
+        if empty and max(empty.values()) > most:
+            lines.append("  ! empty fields: " + ", ".join(f"{f} in {n} products" for f, n in empty.items()))
+        else:
+            normal.append("empty fields")
         moved = feed["products_that_changed_category"]
-        example = feed.get("category_change_example")
-        lines.append(
-            f"  {_flag(moved > most)}{moved} products changed category"
-            + (f", for example from {example['from']} to {example['to']}" if example else "")
-        )
+        if moved > most:
+            example = feed.get("category_change_example")
+            lines.append(
+                f"  ! {moved} products changed category"
+                + (f", for example from {example['from']} to {example['to']}" if example else "")
+            )
+        else:
+            normal.append("categories")
         odd = feed["titles_with_odd_characters"]
-        lines.append(
-            f"  {_flag(odd > most)}{odd} titles with odd characters"
-            + (f", for example: {feed['odd_title_example']}" if odd else "")
-        )
+        if odd > most:
+            lines.append(f"  ! {odd} titles with odd characters, for example: {feed['odd_title_example']}")
+        else:
+            normal.append("title characters")
         copies = feed.get("new_products_with_title_of_an_existing_one", 0)
-        lines.append(f"  {_flag(copies > most)}{copies} new products have the title of an existing product")
-    return "\n".join(lines)
+        if copies > most:
+            lines.append(f"  ! {copies} new products have the title of an existing product")
+        else:
+            normal.append("copied titles")
+        if normal:
+            lines.append(f"  {', '.join(normal)}: normal")
+    return _join(lines)
 
 
 def samples(supplier: str, entries: list[dict]) -> str:
@@ -188,9 +213,8 @@ def _short(value) -> str:
 
 
 def relevance(report: dict) -> str:
-    names = {"combined": "combined search", "word_only": "word-only search", "vector_only": "vector-only search"}
+    names = {"word_only": "word-only search", "vector_only": "vector-only search", "combined": "combined search"}
     kinds = {
-        "overall": "overall",
         "exact": "exact names",
         "attribute": "names with a color or material",
         "brand": "brand names",
@@ -199,39 +223,57 @@ def relevance(report: dict) -> str:
     }
     lines = []
     for part, label in names.items():
-        lines.append(f"{label}:")
-        for kind, text in kinds.items():
-            now, usual = report[part][kind]["now"], report[part][kind]["usual"] or 0
+        scores = report[part]
+        now, usual = scores["overall"]["now"], scores["overall"]["usual"] or 0
+        if "failed_queries" in scores:
+            lines.append(f"! {label}: {scores['failed_queries']} queries failed: {scores['error']}")
+        if now >= usual - 0.005:
+            lines.append(f"{label}: as usual, {now:.2f}")
+            continue
+        lines.append(f"! {label}: worse than usual, {now:.2f} (usual {usual:.2f})")
+        if part == "word_only":  # the other two mix word and meaning, so a split by kind says little there
+            fell, same = [], []
+            for kind, text in kinds.items():
+                now, usual = scores[kind]["now"], scores[kind]["usual"] or 0
+                (fell if now < usual - 0.02 else same).append(text)
             lines.append(
-                f"  {_flag(now < usual - 0.02 or (kind == 'overall' and now < usual - 0.005))}{text} {now:.2f} (usual {usual:.2f})"
+                f"  kinds of query that fell: {', '.join(fell) or 'all, a little'}"
+                + (f"; as usual: {', '.join(same)}" if same and fell else "")
             )
-        if "failed_queries" in report[part]:
-            lines.append(f"  ! {report[part]['failed_queries']} queries failed: {report[part]['error']}")
-    return "\n".join(lines)
+    return _join(lines)
 
 
 def settings(report: dict) -> str:
-    lines = []
+    unusual, normal = [], []
     for name, value in report.items():
         now, usual = value["now"], value.get("usual")
         if isinstance(now, (int, float)) and isinstance(usual, (int, float)) and usual:
-            factor = now / usual
-            unusual = not 0.5 <= factor <= 2
+            marked = not 0.5 <= now / usual <= 2
         else:
-            unusual = now != usual
-        lines.append(f"{_flag(unusual)}{name}: {now} (usual {usual})")
-    return "\n".join(lines)
+            marked = now != usual
+        (unusual if marked else normal).append((name, now, usual))
+    lines = [f"! {name} is {now}, usually {usual}" for name, now, usual in unusual]
+    lines.append(
+        ("the other settings are normal: " if unusual else "") + ", ".join(f"{name} {now}" for name, now, _ in normal)
+    )
+    return _join(lines)
 
 
 def analysis(result: dict) -> str:
-    return f'"{result["query"]}" is matched as these words: ' + ", ".join(result["tokens"])
+    typed = result["query"].lower().split()
+    added = [t for t in result["tokens"] if t not in typed]
+    return f'"{result["query"]}" is matched as: {", ".join(result["tokens"])}\nadded as synonyms: {", ".join(added) or "none"}'
 
 
 def vectors(v: dict) -> str:
     wanted, found = v["queries_use"], v["products_by_vector_version"]
     other = sum(n for version, n in found.items() if version not in (wanted, "no vector"))
-    return f"queries use embedding version {wanted}\n{_flag(other > 0)}products by embedding version: " + ", ".join(
-        f"{n} have {version}" for version, n in found.items()
+    return _join(
+        [
+            f"queries use embedding version {wanted}",
+            f"{_flag(other > 0)}products by embedding version: "
+            + ", ".join(f"{n} have {version}" for version, n in found.items()),
+        ]
     )
 
 

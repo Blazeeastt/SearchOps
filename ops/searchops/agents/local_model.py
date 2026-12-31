@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from typing import Any
 
 from strands.models.openai import OpenAIModel
@@ -19,11 +19,21 @@ from strands.models.openai import OpenAIModel
 
 class OneCallModel(OpenAIModel):
     def __init__(
-        self, report: str | None = None, at_least: int = 0, at_most: int = 8, closing: str = "", **options: Any
+        self,
+        report: str | None = None,
+        at_least: int = 0,
+        at_most: int = 8,
+        closing: str = "",
+        repeatable: tuple[str, ...] = (),
+        choices: Callable[[], dict[str, list[str]]] = dict,
+        **options: Any,
     ):
         """report: the tool that ends the work. It is offered after `at_least` other calls and is the only one after
-        `at_most`. closing: a reminder at the end of the conversation once the report is on offer."""
+        `at_most`. closing: a reminder at the end of the conversation once the report is on offer.
+        repeatable: tools that make sense more than once, with other arguments.
+        choices: the values that the report's fields may take right now, for fields where that is known."""
         super().__init__(**options)
+        self.repeatable, self.choices = repeatable, choices
         self.report, self.at_least, self.at_most, self.closing = report, at_least, at_most, closing
 
     def format_request(self, messages, tool_specs=None, system_prompt=None, tool_choice=None, **_: Any) -> dict:
@@ -42,7 +52,7 @@ class OneCallModel(OpenAIModel):
         if specs:
             request["response_format"] = {
                 "type": "json_schema",
-                "json_schema": {"name": "tool_call", "schema": {"anyOf": [_call_schema(s) for s in specs]}},
+                "json_schema": {"name": "tool_call", "schema": {"anyOf": [self._call_schema(s) for s in specs]}},
             }
         return request
 
@@ -51,9 +61,26 @@ class OneCallModel(OpenAIModel):
         if forced:
             return [s for s in specs if s["name"] == forced]
         used = [b["toolUse"]["name"] for m in messages for b in m["content"] if "toolUse" in b]
-        others = [s for s in specs if s["name"] not in (*used, self.report)] if len(used) < self.at_most else []
+        closed = {self.report, *(name for name in used if name not in self.repeatable)}
+        others = [s for s in specs if s["name"] not in closed] if len(used) < self.at_most else []
         report = [s for s in specs if s["name"] == self.report] if len(used) >= self.at_least or not others else []
         return others + report or specs
+
+    def _call_schema(self, spec: dict) -> dict:
+        given = spec["inputSchema"]["json"]
+        fields = dict(given.get("properties", {}))
+        if spec["name"] == self.report:
+            fields |= {name: fields[name] | {"enum": values} for name, values in self.choices().items()}
+        arguments = {"type": "object", "properties": fields, "additionalProperties": False}
+        arguments["required"] = list(given.get("required", []))
+        if "$defs" in given:
+            arguments["$defs"] = given["$defs"]
+        return {
+            "type": "object",
+            "properties": {"tool": {"const": spec["name"]}, "input": arguments},
+            "required": ["tool", "input"],
+            "additionalProperties": False,
+        }
 
     async def stream(self, messages, tool_specs=None, system_prompt=None, **options: Any) -> AsyncGenerator[Any, None]:
         if not tool_specs:
@@ -120,17 +147,3 @@ def _describe(specs: list[dict]) -> str:
         lines.append(f"- {spec['name']}: {spec['description'].strip()}")
         lines += [f"    {name}: {field['description']}" for name, field in fields.items() if "description" in field]
     return "\n".join(lines)
-
-
-def _call_schema(spec: dict) -> dict:
-    given = spec["inputSchema"]["json"]
-    arguments = {"type": "object", "properties": given.get("properties", {}), "additionalProperties": False}
-    arguments["required"] = list(given.get("required", []))
-    if "$defs" in given:
-        arguments["$defs"] = given["$defs"]
-    return {
-        "type": "object",
-        "properties": {"tool": {"const": spec["name"]}, "input": arguments},
-        "required": ["tool", "input"],
-        "additionalProperties": False,
-    }

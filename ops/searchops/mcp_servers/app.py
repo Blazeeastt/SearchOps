@@ -115,9 +115,9 @@ def dead_letters() -> str:
     return text.dead_letters(observe.dead_letters(2))
 
 
-def config_changes(component: Annotated[str, Field(description="relay, indexer, search, or all")] = "all") -> str:
-    """Recent changes to runtime settings, with the old and new values and who made them. Small tuning changes are normal."""
-    return text.changes(observe.config_changes(None if component == "all" else component))
+def config_changes() -> str:
+    """Recent changes to the settings of the relay, the indexer and search: old and new values, and who made them. Small tuning changes are normal."""
+    return text.changes(observe.config_changes())
 
 
 # --- catalogue ----------------------------------------------------------------------------------
@@ -183,7 +183,7 @@ def preview_fix(action: str, params: Params) -> str:
         step = fixes.validate([{"action": action, "params": params}])[0]
         return observe.as_text(fixes.FIXES[step["action"]].preview(step["params"]))
     except fixes.FixError as error:
-        return f"cannot run: {error}"
+        return f"cannot run: {error}. If only the parameters are wrong, preview it again with the right ones."
 
 
 def propose_fix(

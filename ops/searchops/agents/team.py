@@ -11,7 +11,7 @@ import time
 from contextlib import ExitStack
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, create_model
+from pydantic import BaseModel, Field, create_model, field_validator
 from strands import Agent, tool
 from strands.hooks import AfterToolCallEvent, BeforeToolCallEvent, HookProvider, HookRegistry
 from strands.tools.mcp import MCPClient
@@ -38,7 +38,12 @@ def _finding_model(team: str) -> type[BaseModel]:
     return create_model(
         "Finding",
         __doc__="Your report to the supervisor.",
-        evidence=(str, Field(max_length=160, description="the marked line that decides it, or 'nothing unusual'")),
+        evidence=(
+            str,
+            Field(
+                max_length=240, description="at most 20 words: the marked line that decides it, or 'nothing unusual'"
+            ),
+        ),
         root_cause=(Literal[(*names, NONE)], Field(description="one cause from your list, or none_of_mine")),
         where=(str, Field(max_length=40, description="the supplier, setting or step concerned, or an empty string")),
     )
@@ -47,9 +52,27 @@ def _finding_model(team: str) -> type[BaseModel]:
 class Diagnosis(BaseModel):
     """The final diagnosis of the incident."""
 
-    evidence: str = Field(max_length=100, description="the unusual value that decides it")
+    evidence: str = Field(max_length=240, description="at most 15 words: the unusual value that decides it")
     root_cause: Literal[tuple(BY_NAME)] = Field(description="exactly one root cause")  # type: ignore[valid-type]
     where: str = Field(max_length=40, description="the supplier, setting or step concerned, or an empty string")
+
+
+def _diagnosis_from(findings: list[str]) -> type[Diagnosis]:
+    """A diagnosis that has to be a cause some specialist found. Anything else goes back to the supervisor."""
+
+    class Checked(Diagnosis):
+        __doc__ = Diagnosis.__doc__
+
+        @field_validator("root_cause")
+        @classmethod
+        def found_by_a_specialist(cls, cause: str) -> str:
+            if cause != "no_fault" and cause not in findings:
+                named = ", ".join(sorted(set(findings) - {NONE})) or "nothing, so the root cause is no_fault"
+                raise ValueError(f"no specialist found {cause}. They found: {named}")
+            return cause
+
+    Checked.__name__ = "Diagnosis"
+    return Checked
 
 
 class ToolBudget(HookProvider):
@@ -134,6 +157,7 @@ class Team:
         """Returns the diagnosis, the trace of every step, and what it cost."""
         started = time.time()
         trace: list[dict] = []
+        findings: list[str] = []
         usage = {"input_tokens": 0, "output_tokens": 0, "model_calls": 0}
 
         def ask(team: str, question: str) -> str:
@@ -153,6 +177,7 @@ class Team:
             ).structured_output
             _add_usage(usage, agent)
             trace.append({"agent": team, "steps": _steps(agent), "finding": finding.model_dump()})
+            findings.append(finding.root_cause)
             return finding.model_dump_json()
 
         asks = [
@@ -173,9 +198,10 @@ class Team:
             at_least=1,
             at_most=len(TEAMS),
             closing=prompts.CLOSING["supervisor"],
+            choices=lambda: {"root_cause": [*dict.fromkeys(f for f in findings if f != NONE), "no_fault"]},
         )
         diagnosis = supervisor(
-            f"Incident: {symptom}\nDashboard: {overview}", structured_output_model=Diagnosis
+            f"Incident: {symptom}\nDashboard: {overview}", structured_output_model=_diagnosis_from(findings)
         ).structured_output
         _add_usage(usage, supervisor)
         trace.insert(0, {"agent": "supervisor", "dashboard": overview, "steps": _steps(supervisor)})
@@ -215,7 +241,15 @@ class Team:
         started = time.time()
         usage = {"input_tokens": 0, "output_tokens": 0, "model_calls": 0}
         agent = self._agent(
-            "remediation", prompts.REMEDIATION, self._tools["remediation"], ToolBudget(8), StopAfterProposal()
+            "remediation",
+            prompts.REMEDIATION,
+            self._tools["remediation"],
+            ToolBudget(8),
+            StopAfterProposal(),
+            report="propose_fix",
+            at_least=2,
+            at_most=7,
+            repeatable=("preview_fix",),
         )
         agent(
             f"Incident id: {incident}\nRoot cause: {diagnosis['root_cause']}\nWhere: {diagnosis['where']}\nEvidence: {diagnosis['evidence']}"

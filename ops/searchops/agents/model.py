@@ -6,6 +6,8 @@ bedrock   Amazon Bedrock with the usual AWS credentials (MODEL_ID, AWS_REGION)
 
 from __future__ import annotations
 
+from typing import Any
+
 from strands.models import Model
 
 from searchops.settings import settings
@@ -13,17 +15,14 @@ from searchops.settings import settings
 MAX_TOKENS = 500
 
 
-def create_model(report: str | None = None, at_least: int = 0, at_most: int = 8, closing: str = "") -> Model:
-    """The arguments describe the agent's budget. Only the local adapter needs them, larger models follow the prompt."""
+def create_model(**budget: Any) -> Model:
+    """The budget is described in local_model.py. Only the local adapter needs it, larger models follow the prompt."""
     config = settings()
     if config.model_provider == "local":
         from searchops.agents.local_model import OneCallModel
 
         return OneCallModel(
-            report=report,
-            at_least=at_least,
-            at_most=at_most,
-            closing=closing,
+            **budget,
             client_args={
                 "base_url": f"{config.model_url}/v1",
                 "api_key": "not-needed",

@@ -93,8 +93,7 @@ public final class OutboxRelay implements Runnable {
         }
         publisher.flush();
 
-        long lastDone = -1;
-        int done = 0;
+        List<Long> done = new ArrayList<>(rows.size());
         Exception failure = null;
         for (int i = 0; i < sends.size(); i++) {
             try {
@@ -102,23 +101,24 @@ public final class OutboxRelay implements Runnable {
                     sends.get(i).get();
                     stats.add(rows.get(i).delete() ? "relay_published_deletes" : "relay_published_upserts", 1);
                 }
-                lastDone = rows.get(i).id();
-                done++;
+                done.add(rows.get(i).id());
             } catch (Exception e) {
                 failure = e;
                 stats.note("relay_stuck_on", "outbox id " + rows.get(i).id() + ", sku " + rows.get(i).sku());
                 break;
             }
         }
-        if (done > 0) {
-            try (PreparedStatement delete = connection.prepareStatement("DELETE FROM outbox WHERE id <= ?")) {
-                delete.setLong(1, lastDone);
+        if (!done.isEmpty()) {
+            // By id, not "everything up to the last id": a slower transaction can commit a lower id after
+            // this batch was read, and its row has not been published yet.
+            try (PreparedStatement delete = connection.prepareStatement("DELETE FROM outbox WHERE id = ANY (?)")) {
+                delete.setArray(1, connection.createArrayOf("bigint", done.toArray()));
                 delete.executeUpdate();
             }
             stats.mark("relay_last_publish_at");
         }
         if (failure != null) throw failure;
-        return done;
+        return done.size();
     }
 
     private static List<Row> read(Connection connection, int limit) throws Exception {

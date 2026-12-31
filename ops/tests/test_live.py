@@ -80,7 +80,8 @@ def test_a_late_old_event_does_not_bring_a_deleted_product_back(env):
 
 def test_nothing_is_lost_when_the_indexer_is_killed_in_the_middle(env):
     products = env.pick_products(random.Random(3), 3000)
-    env.write(upserts=[p | {"price": round(p["price"] + 1, 2)} for p in products])
+    for start in range(0, len(products), 500):
+        env.write(upserts=[p | {"price": round(p["price"] + 1, 2)} for p in products[start : start + 500]])
     subprocess.run(["docker", "kill", "searchops-eval-indexer-1"], check=True, capture_output=True)
     subprocess.run(["docker", "start", "searchops-eval-indexer-1"], check=True, capture_output=True)
     deadline = time.time() + 90
@@ -91,6 +92,21 @@ def test_nothing_is_lost_when_the_indexer_is_killed_in_the_middle(env):
     env.search.call("POST", f"/{env.index}/_refresh")
     compared = observe.compare_source_and_index(500)
     assert compared["recently_changed"]["in_step"] == compared["recently_changed"]["checked"] == 500
+
+
+def test_a_change_that_commits_late_is_still_published(env):
+    """Its outbox row has a lower id than rows the relay has published and removed already."""
+    slow, *quick = env.pick_products(random.Random(4), 40)
+    with database.connect("admin") as db:
+        db.execute(
+            """WITH saved AS (UPDATE products SET doc = %s, version = version + 1, updated_at = now()
+                   WHERE sku = %s RETURNING sku, version, doc)
+               INSERT INTO outbox (sku, version, op, doc) SELECT sku, version, 'upsert', doc FROM saved""",
+            (json.dumps(slow | {"price": 54321.0}), slow["sku"]),
+        )
+        for product in quick:
+            env.write(upserts=[product | {"price": 1.5}])
+    assert in_search(env, slow["sku"])["_source"]["price"] == 54321.0
 
 
 # --- Every failure can be repaired with the fixes on the list --------------------------------------

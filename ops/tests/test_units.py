@@ -6,13 +6,14 @@ import re
 import pytest
 
 from searchops.agents.local_model import OneCallModel, plain_messages
+from searchops.agents.team import _diagnosis_from
 from searchops.causes import BY_NAME, CAUSES, TEAMS
 from searchops.control.fixes import FIXES, FixError, validate
 from searchops.control.runbook import RUNBOOK
 from searchops.data.generate import products
 from searchops.evaluation.relevance import CLASSES, judged_queries, ndcg
 from searchops.evaluation.score import interval, report
-from searchops.mcp_servers import policy
+from searchops.mcp_servers import policy, text
 from searchops.settings import REPO, settings
 
 # --- Synthetic catalogue ------------------------------------------------------------------------
@@ -136,9 +137,9 @@ def test_the_scored_set_is_balanced_and_separate_from_development():
 def test_a_symptom_never_names_the_cause():
     from searchops.evaluation.failures import SYMPTOMS, VAGUE
 
-    for text in [VAGUE, *(t for texts in SYMPTOMS.values() for t in texts)]:
+    for sentence in [VAGUE, *(t for texts in SYMPTOMS.values() for t in texts)]:
         for cause in CAUSES:
-            assert cause.name not in text and cause.name.replace("_", " ") not in text.lower()
+            assert cause.name not in sentence and cause.name.replace("_", " ") not in sentence.lower()
 
 
 def test_every_cause_has_both_mechanisms():
@@ -243,6 +244,15 @@ def test_a_tool_is_offered_once_and_the_report_only_after_enough_looks():
     assert _offered(start + _call("queue", 1) + _call("index", 2), at_least=1, at_most=2) == ["Finding"]
 
 
+def test_the_report_can_be_limited_to_what_was_found():
+    model = OneCallModel(
+        report="Finding", choices=lambda: {"cause": ["relay_stopped"]}, client_args={"api_key": "x"}, model_id="m"
+    )
+    request = model.format_request([], [_spec("Finding", cause={"type": "string"})], "You decide.")
+    fields = request["response_format"]["json_schema"]["schema"]["anyOf"][0]["properties"]["input"]["properties"]
+    assert fields["cause"]["enum"] == ["relay_stopped"]
+
+
 def test_tool_calls_and_results_become_plain_text():
     messages = plain_messages([{"role": "user", "content": [{"text": "Incident"}]}, *_call("queue", 1)])
     assert [m["role"] for m in messages] == ["user", "assistant", "user"]
@@ -269,9 +279,45 @@ def test_report_keeps_healthy_controls_out_of_the_accuracy():
             "diagnosis": {"root_cause": said},
         }
 
-    text = report(
+    summary = report(
         [row("relay_stopped", "relay_stopped"), row("garbled_text", "no_fault", "B"), row("no_fault", "no_fault", "-")]
     )
-    assert "| Correct root cause | 1 of 2 (50.0%) |" in text
-    assert "| Healthy platform left alone | 1 of 1 (100.0%) |" in text
-    assert "- 1 x `garbled_text` (B) called `no_fault`" in text
+    assert "| Correct root cause | 1 of 2 (50.0%) |" in summary
+    assert "| Healthy platform left alone | 1 of 1 (100.0%) |" in summary
+    assert "- 1 x `garbled_text` (B) called `no_fault`" in summary
+
+
+# --- What the agents read -----------------------------------------------------------------------
+
+
+def _scores(**now):
+    usual = {"overall": 0.86, "exact": 1.0, "attribute": 1.0, "brand": 0.9, "synonym": 1.0, "semantic": 0.13}
+    return {kind: {"now": now.get(kind, value), "usual": value} for kind, value in usual.items()}
+
+
+def test_a_drop_in_search_quality_is_marked_where_it_happened():
+    healthy = {"word_only": _scores(), "vector_only": _scores(), "combined": _scores()}
+    assert "!" not in text.relevance(healthy)
+    assert text.relevance(healthy).endswith("all of this is normal.")
+    lines = text.relevance(healthy | {"word_only": _scores(overall=0.75, synonym=0.1)}).splitlines()
+    assert lines[0].startswith("! word-only search: worse than usual")
+    assert lines[1].startswith("  kinds of query that fell: synonyms; as usual: exact names")
+    assert [line for line in lines if line.startswith("!")] == lines[:1]
+
+
+def test_a_setting_far_from_usual_comes_first():
+    lines = text.settings(
+        {"title_boost": {"now": 3.2, "usual": 3.0}, "vector_weight": {"now": 0.05, "usual": 0.5}}
+    ).splitlines()
+    assert lines == ["! vector_weight is 0.05, usually 0.5", "the other settings are normal: title_boost 3.2"]
+
+
+def test_the_supervisor_can_only_name_a_cause_that_a_specialist_found():
+    findings = []
+    diagnosis = _diagnosis_from(findings)
+    given = {"evidence": "99 rows wait in the outbox", "where": "relay"}
+    findings.append("relay_stopped")
+    assert diagnosis(root_cause="relay_stopped", **given).root_cause == "relay_stopped"
+    assert diagnosis(root_cause="no_fault", **given)
+    with pytest.raises(ValueError, match="They found: relay_stopped"):
+        diagnosis(root_cause="indexer_stopped", **given)

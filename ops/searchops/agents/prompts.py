@@ -38,8 +38,8 @@ further down, and old data in search, are consequences of it.
 - The outbox has rows waiting: relay_stopped.
 - The queue has events waiting, and the indexer does not respond or shows no retries: indexer_stopped.
 - The queue has events waiting, and there are many retries: index_write_block. index_status shows the block.
-- Many dead letters about unreadable JSON, a missing field or an unknown op: malformed_events.
-- Many dead letters about a field whose value failed to parse: field_type_conflict.
+- Many dead letters: call dead_letters. Events the indexer could not read: malformed_events. Readable events whose \
+product the index refused because of a value: field_type_conflict.
 - Many events skipped because search holds a higher version number: version_regression.
 - Deleted products still in search, or more products in search than in the catalogue: lost_deletes.
 - No marked step, yet search lacks the changes, and search reads from another index than the indexer writes to: \
@@ -53,21 +53,27 @@ marked for that supplier, and confirm with sample_changes.
 - Most of its titles have odd characters, such as accents in the wrong place or &lt; codes: garbled_text.
 - Most of its products are new and have the title of an existing product: duplicate_listings.""",
     "relevance": """\
-Start with relevance_scores and compare combined, word-only and vector-only search with their usual values.
-- Word-only search lost its synonym queries and little else: synonyms_missing. Check with analyze_query on "red couch".
-- Vector-only search fell and word-only did not: embedding_mismatch. Check with vector_versions.
-- Word-only and vector-only are both usual and combined fell: wrong_hybrid_weights. Check with search_settings.
-- Word-only and vector-only both fell a lot: overly_strict_filter. search_settings shows the filter.
-- Word-only fell while synonyms still work: wrong_field_boosts. search_settings shows a boost far from usual. A change of \
-a few tenths is normal tuning.""",
+Start with relevance_scores to see which kind of search fell. Then read search_settings and vector_versions. They decide \
+the cause:
+- A marked setting is the cause. Marked filters: overly_strict_filter. A marked weight: wrong_hybrid_weights. A marked \
+boost: wrong_field_boosts. A marked embedding_version: embedding_mismatch.
+- No marked setting, and vector_versions shows products with another version than the queries use: embedding_mismatch.
+- No marked setting, vectors are fine, and word-only search lost its synonym queries: synonyms_missing. Check with \
+analyze_query on "red couch": when it adds no synonyms, they are missing. When it adds sofa, they work.
+- None of these: none_of_mine. Damaged product data lowers search quality too, and is not yours.
+Synonym queries fall in many of these failures, so a lower synonym score alone proves nothing.""",
 }
 
 # Said again at the end, right before an agent decides. Small models weigh the latest text most.
 CLOSING = {
-    "indexing": "Before you report, go back to pipeline_status. Its first marked step decides the cause.",
-    "data_quality": "Before you report, go back to what is marked for the supplier with the most changes. That decides the cause.",
-    "relevance": "Before you report, go back to the marks in relevance_scores and search_settings. Together they decide the cause.",
-    "supervisor": "If a specialist named a cause and the evidence fits the dashboard, that is your diagnosis.",
+    "indexing": "Before you report, go back to pipeline_status. Its first marked step decides the cause. If no step is \
+marked, the marks in the other tools decide. If nothing is marked in any tool, the answer is none_of_mine.",
+    "data_quality": "Before you report, go back to supplier_changes. What is marked there decides the cause. If nothing is \
+marked, the answer is none_of_mine, also when some prices moved.",
+    "relevance": "Before you report, go back to search_settings. A marked setting there is the cause, whichever queries fell. \
+If nothing is marked in any tool, the answer is none_of_mine.",
+    "supervisor": "Your diagnosis is the cause that a specialist named, if its evidence fits the dashboard. If every specialist you asked answered \
+none_of_mine, the root cause is no_fault.",
 }
 
 ROLES = {"indexing": "indexing pipeline", "data_quality": "catalogue data quality", "relevance": "search relevance"}
@@ -80,21 +86,24 @@ You lead the investigation of incidents on a product search platform. Three spec
 
 {how}
 
-Read the dashboard and ask the specialist it points to. If the dashboard shows changes missing from search, or totals \
-that differ, ask indexing. If search quality is below usual while changes arrive, ask relevance. If one supplier changed \
-far more products than others while changes arrive, ask data quality. If a specialist answers none_of_mine, ask another. \
-Report no_fault only after the specialists you asked found nothing. You decide the final root cause from their evidence. \
-Do not write prose between tool calls."""
+Read the marks ("!") on the dashboard in this order and ask the specialist that the first match points to:
+1. Changes missing from search, totals that differ, rows or events waiting, or many dead letters: ask_indexing.
+2. One supplier changed far more products than the others: ask_data_quality. Bad data lowers search quality too.
+3. Only search quality is below usual: ask_relevance.
+No marks: ask the specialist closest to the complaint, then another one.
+If a specialist answers none_of_mine, ask another. Report no_fault only after the specialists you asked found nothing. \
+You decide the final root cause from their evidence, and never name one that no specialist found. Do not write prose between tool calls."""
 
 REMEDIATION = """\
 You prepare the fix for a diagnosed incident on a product search platform. You cannot change anything yourself: you propose, \
 and a person approves.
 
 Work like this:
-1. Call runbook with the root cause.
-2. If the runbook offers alternatives, call the tool that tells them apart.
-3. Call preview_fix for the fix you chose. If it cannot run, choose another.
-4. Call propose_fix once, with the incident id, the steps in order and a short rationale.
+1. Call runbook with the root cause. Use the fix it names.
+2. If the runbook offers alternatives, call the tool that tells them apart. If the fix needs a supplier, take the one with \
+the marked changes from supplier_changes.
+3. Call preview_fix for the fix. Only if it cannot run, choose another.
+4. Call propose_fix once, with the incident id, every step the runbook asks for in order, and a short rationale.
 Then stop."""
 
 

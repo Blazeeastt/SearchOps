@@ -45,7 +45,8 @@ class Fix:
 
     def _checked(self, params: dict) -> dict:
         if set(params) != set(self.params):
-            raise FixError(f"{self.name} takes {sorted(self.params) or 'no parameters'}, got {sorted(params)}")
+            wanted = f"the parameters {sorted(self.params)}" if self.params else "no parameters, so params must be {}"
+            raise FixError(f"{self.name} takes {wanted}; got {sorted(params)}")
         return params
 
 
@@ -136,8 +137,10 @@ def _preview_restore_settings(component: str) -> dict:
         for f in sorted(current.keys() | good.keys())
         if current.get(f) != good.get(f)
     }
-    result: dict[str, Any] = {"changes": changes or "none, the settings are already the known good ones"}
-    if component == "search" and changes:
+    if not changes:
+        raise FixError(f"{component} already has its known good settings")
+    result: dict[str, Any] = {"changes": changes}
+    if component == "search":
         # Offline evaluation: score the candidate settings while shoppers keep the current ones.
         result["search_quality"] = {
             "now": evaluate("hybrid")["overall"],
@@ -244,17 +247,17 @@ def _blocks(index: str) -> list[str]:
 
 def _preview_lift_write_block() -> dict:
     index = _write_index()
-    return {"index": index, "blocks_to_remove": _blocks(index) or "none"}
-
-
-def _apply_lift_write_block() -> dict:
-    index = _write_index()
     blocks = _blocks(index)
     if not blocks:
         raise FixError(f"{index} has no write block")
-    for block in blocks:
-        OpenSearch().call("PUT", f"/{index}/_settings", {f"index.blocks.{block}": None})
     return {"index": index, "blocks": blocks}
+
+
+def _apply_lift_write_block() -> dict:
+    found = _preview_lift_write_block()
+    for block in found["blocks"]:
+        OpenSearch().call("PUT", f"/{found['index']}/_settings", {f"index.blocks.{block}": None})
+    return found
 
 
 def _undo_lift_write_block(record: dict) -> None:
@@ -264,6 +267,8 @@ def _undo_lift_write_block(record: dict) -> None:
 
 def _preview_switch_read_alias() -> dict:
     status = observe.index_status()
+    if status["search_reads_from"] == status["indexer_writes_to"]:
+        raise FixError("search already reads from the write index")
     return {
         "search_reads_from": status["search_reads_from"],
         "will_read_from": status["indexer_writes_to"],
@@ -302,8 +307,17 @@ def _defined_analysis() -> dict:
     return json.loads(settings().index_definition.read_text())["settings"]["analysis"]
 
 
+def _same_query_analysis(a: dict, b: dict) -> bool:
+    return (
+        a["filter"].get("product_synonyms") == b["filter"].get("product_synonyms")
+        and a["analyzer"]["product_search"] == b["analyzer"]["product_search"]
+    )
+
+
 def _preview_restore_query_analysis() -> dict:
     now, wanted = _analysis(_write_index()), _defined_analysis()
+    if _same_query_analysis(now, wanted):
+        raise FixError("the query analysis already matches the index definition")
 
     def synonyms(analysis: dict) -> int:
         return len(analysis["filter"].get("product_synonyms", {}).get("synonyms", []))
@@ -320,10 +334,7 @@ def _preview_restore_query_analysis() -> dict:
 def _apply_restore_query_analysis() -> dict:
     index = _write_index()
     previous, wanted = _analysis(index), _defined_analysis()
-    if (
-        previous["filter"].get("product_synonyms") == wanted["filter"]["product_synonyms"]
-        and previous["analyzer"]["product_search"] == wanted["analyzer"]["product_search"]
-    ):
+    if _same_query_analysis(previous, wanted):
         raise FixError("the query analysis already matches the index definition")
     _set_analysis(index, wanted)
     return {"index": index, "previous": previous}
@@ -382,6 +393,8 @@ def _preview_resync_products() -> dict:
     with database.connect("reader") as db:  # the reader role may create temporary tables and nothing else
         found = _out_of_step(db)
         db.rollback()
+    if not any(found.values()):
+        raise FixError("search already matches the catalogue")
     return {"products_to_send_again": found}
 
 
@@ -469,6 +482,8 @@ def _wrong_vectors() -> tuple[str, list[str]]:
 
 def _preview_reembed_products() -> dict:
     wanted, skus = _wrong_vectors()
+    if not skus:
+        raise FixError("every vector already matches the version queries use")
     return {"queries_use": wanted, "products_to_rebuild": len(skus)}
 
 

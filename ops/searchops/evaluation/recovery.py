@@ -30,12 +30,19 @@ def try_fix(environment: Environment, team, case: Case, diagnosis: dict) -> dict
         return {"proposed": None, "error": str(error)[:300], "recovered": False}
     proposal = database.row("SELECT id, steps FROM proposals WHERE incident_id = %s ORDER BY id LIMIT 1", incident)
     if proposal is None:
-        return {"proposed": None, "recovered": False, "seconds": work["seconds"], "usage": work["usage"]}
+        return {
+            "proposed": None,
+            "recovered": False,
+            "steps": work["steps"],
+            "seconds": work["seconds"],
+            "usage": work["usage"],
+        }
     outcome = workflow.approve(proposal["id"], "evaluation")
     return {
         "proposed": proposal["steps"],
         "outcome": outcome,
         "recovered": outcome["status"] == "applied" and recovered(case),
+        "steps": work["steps"],
         "seconds": work["seconds"],
         "usage": work["usage"],
     }
@@ -85,5 +92,23 @@ def _data_restored(case: Case) -> bool:
 
 
 def _ranking_usual() -> bool:
+    """Every part of the ranking is back in place, and the quality score agrees.
+
+    The score alone is not enough. The harmless setting changes in every case move it by up to 0.02, and
+    some failures cost no more than that.
+    """
+    report = observe.search_settings_report()
+    for value in report.values():
+        now, usual = value["now"], value["usual"]
+        if isinstance(usual, (int, float)):
+            if not usual / 2 <= now <= usual * 2:
+                return False
+        elif now != usual:
+            return False
+    vectors = observe.vector_versions()
+    if set(vectors["products_by_vector_version"]) - {vectors["queries_use"], "no vector"}:
+        return False
+    if "sofa" not in observe.analyze_query("couch")["tokens"]:
+        return False
     usual = database.row("SELECT scores FROM relevance_baseline WHERE name = 'hybrid'")["scores"]["overall"]
-    return evaluate("hybrid")["overall"] >= usual - 0.015
+    return evaluate("hybrid")["overall"] >= usual - 0.03
