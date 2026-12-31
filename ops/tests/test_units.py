@@ -2,11 +2,12 @@
 
 import json
 import re
+from types import SimpleNamespace
 
 import pytest
 
 from searchops.agents.local_model import OneCallModel, plain_messages
-from searchops.agents.team import _diagnosis_from
+from searchops.agents.team import StopAfterProposal, _diagnosis_from
 from searchops.causes import BY_NAME, CAUSES, TEAMS
 from searchops.control.fixes import FIXES, FixError, validate
 from searchops.control.runbook import RUNBOOK
@@ -321,3 +322,18 @@ def test_the_supervisor_can_only_name_a_cause_that_a_specialist_found():
     assert diagnosis(root_cause="no_fault", **given)
     with pytest.raises(ValueError, match="They found: relay_stopped"):
         diagnosis(root_cause="indexer_stopped", **given)
+
+
+@pytest.mark.parametrize(
+    "answers, stops", [(["proposed. A person will decide."], 1), (["not proposed: search already matches"] * 9, 5)]
+)
+def test_the_remediation_agent_stops_with_or_without_a_proposal(answers, stops):
+    hook, state = StopAfterProposal(5), {}
+    for answer in answers:
+        event = SimpleNamespace(
+            tool_use={"name": "propose_fix"}, result={"content": [{"text": answer}]}, invocation_state=state
+        )
+        hook._check(event)
+        if state.get("request_state", {}).get("stop_event_loop"):
+            break
+    assert hook.calls == stops

@@ -101,14 +101,19 @@ class ToolBudget(HookProvider):
 
 
 class StopAfterProposal(HookProvider):
-    """The remediation agent's work ends with its first accepted proposal."""
+    """The remediation agent's work ends with its first accepted proposal, or after `limit` calls without one."""
+
+    def __init__(self, limit: int):
+        self.limit, self.calls = limit, 0
 
     def register_hooks(self, registry: HookRegistry, **_: Any) -> None:
         registry.add_callback(AfterToolCallEvent, self._check)
 
     def _check(self, event: AfterToolCallEvent) -> None:
+        self.calls += 1
         text = " ".join(c.get("text", "") for c in event.result.get("content", []))
-        if event.tool_use["name"] == "propose_fix" and text.startswith("proposed"):
+        proposed = event.tool_use["name"] == "propose_fix" and text.startswith("proposed")
+        if proposed or self.calls >= self.limit:
             event.invocation_state.setdefault("request_state", {})["stop_event_loop"] = True
 
 
@@ -245,7 +250,7 @@ class Team:
             prompts.REMEDIATION,
             self._tools["remediation"],
             ToolBudget(8),
-            StopAfterProposal(),
+            StopAfterProposal(10),
             report="propose_fix",
             at_least=2,
             at_most=7,
